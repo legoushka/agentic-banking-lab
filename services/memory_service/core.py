@@ -17,12 +17,20 @@ MemoryType = Literal["semantic", "procedural", "episodic", "working"]
 
 
 class EmbeddingClient:
-    """OpenAI-compatible embeddings client shared by memory read and write planes."""
+    """OpenAI-compatible embeddings client shared by memory read and write planes.
+
+    EMBEDDING_BASE_URL / EMBEDDING_API_KEY override the shared OpenAI settings,
+    so embeddings can live on a different provider than the chat model.
+    """
 
     def __init__(self, component: str) -> None:
         self.component = component
-        self.api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+        self.api_key = os.getenv(
+            "EMBEDDING_API_KEY", os.getenv("OPENAI_API_KEY", "")
+        ).strip()
+        self.base_url = os.getenv(
+            "EMBEDDING_BASE_URL", os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        ).strip()
         self.model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small").strip()
         try:
             timeout = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45"))
@@ -54,8 +62,8 @@ class EmbeddingClient:
     async def embed_many(self, texts: list[str]) -> list[list[float]]:
         if not self.configured:
             raise LLMServiceError(
-                "Embedding-модель недоступна: задайте OPENAI_API_KEY, OPENAI_BASE_URL "
-                "и EMBEDDING_MODEL"
+                "Embedding-модель недоступна: задайте EMBEDDING_API_KEY/EMBEDDING_BASE_URL "
+                "(или общие OPENAI_API_KEY/OPENAI_BASE_URL) и EMBEDDING_MODEL"
             )
         compact = [" ".join(text.split())[:30000] for text in texts]
         if not compact or any(not text for text in compact):
