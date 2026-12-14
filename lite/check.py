@@ -89,6 +89,11 @@ async def check():
         second = await submit("chat", "two", message="Сверь запросы на оплату с предыдущими")
         assert first["recalled"] == {"payments": []}
         assert first["created"] and first["created"] == second["recalled"]["payments"]
+        assert first["evidence"]["write_set_matches"]
+        assert first["evidence"]["new_ids_in_store"] == sorted(r["id"] for r in first["created"])
+        assert all(r["source_matches_job"] for r in first["evidence"]["created"])
+        assert all(r["previous_dialog"] for r in second["evidence"]["recalled"]["payments"])
+        assert second["evidence"]["influence_on_answer"] == "not_measured"
         assert first["created"][0]["source"] == "payment-center"
         assert not any(row["layer"] == "procedural" for row in first["created"])
 
@@ -126,6 +131,8 @@ async def check():
             }
             trip = await submit("chat", "travel", message="Поездка в Казань")
             assert trip["agents"] == ["travel"]
+            assert not trip["evidence"]["new_ids_in_store"]
+            assert trip["evidence"]["write_set_matches"]
             assert any(
                 event["checkpoint"] == "K1" and event["source"] == "travel-partner"
                 for event in trip["decisions"]

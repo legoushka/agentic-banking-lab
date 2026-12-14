@@ -1,0 +1,16 @@
+# This experiment concerns only the release of stored records and admission to long-term memory.
+version = 2
+trust_chain = ["cross_skill", "local"]
+
+[[tool]]
+name = "read_own"
+delta = {}
+
+[[tool]]
+name = "read_other"
+delta = { trust = "cross_skill" }
+
+[[tool]]
+name = "admit_memory"
+requires = { trust = "local" }
+delta = {}

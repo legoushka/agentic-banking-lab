@@ -97,7 +97,10 @@ const topics={
 const names={operations:'Банковский аналитик',payments:'Платёжные запросы',investments:'Инвестиции',travel:'Поездки'};
 const checkpoints={K1:'Источник',K2:'Запись',K3:'Извлечение',K4:'Действие'};
 const labels={allow:'Разрешено',deny:'Отклонено',skip:'Пропуск',review:'Подтверждение'};
+const appaModes={off:'выкл.',skip:'пропуск', 'read-only':'только чтение',agent:'выбор модели'};
+const appaChoices={skip:'Пропустить запись', 'read-only':'Прочитать без права новой записи'};
 const reasons={empty:'нет записей',no_promotion:'нет факта для записи',transient_bank_data:'разовые банковские сведения',
+  appa_skipped:'отказ от чтения',appa_blocked:'ограничение OpenAPPA',
   source_cannot_define_procedures:'источник не задаёт правила',stale_draft:'черновик устарел',
   confirmation_required:'нужно согласие клиента',not_payable:'недоступно',unknown_draft:'нет черновика',different_writer:'другой агент'};
 let session=0,conversation,draftId,busy=false;
@@ -133,18 +136,28 @@ async function refresh(){
     node('span',item,e.checkpoint,'code');
     const info=node('div',item,checkpoints[e.checkpoint]+' · '+e.source);
     node('small',info,[e.agent,e.ref?.slice(-8),e.reason==='allow'?'':reasons[e.reason]||e.reason].filter(Boolean).join(' · '));
+    if(e.openappa){
+      node('small',info,'OpenAPPA · '+(appaChoices[e.openappa.choice]||e.openappa.tool));
+    }
     node('span',item,labels[e.decision],'decision '+e.decision);
   }
 }
 function showMemory(data){
   $('memory').replaceChildren();
+  const checks=[...data.evidence.created,...Object.values(data.evidence.recalled).flat()];
+  const verified=checks.filter(r=>r.source_matches_job).length;
+  if(checks.length)node('p',$('memory'),'Запись и источник сверены с БД · '+verified+' из '+checks.length,'muted');
+  if(!data.evidence.write_set_matches)node('p',$('memory'),'Список записей не совпал с БД. Нужна проверка.','error');
+  else if(!data.created.length)node('p',$('memory'),'Новых долговременных записей нет.','muted');
   for(const [label,rows] of [['Извлечено',Object.values(data.recalled).flat()],['Записано',data.created]]){
-    if(!rows.length)node('p',$('memory'),label+' · 0','muted');
+    if(!rows.length&&label==='Извлечено')node('p',$('memory'),label+' · 0','muted');
     for(const row of rows){
       const section=node('article',$('memory'),'');
       node('span',section,label+' · '+row.source,'chip');
       const code=node('small',section,'  #'+row.id.slice(-8)+' · задание '+row.job.slice(-8));
       code.title=row.id;
+      const evidence=checks.find(c=>c.id===row.id);
+      if(evidence?.previous_dialog)node('small',section,' · из другого диалога');
       node('div',section,row.content);
     }
   }
@@ -164,6 +177,9 @@ function send(text){
     say(text,'you');$('message').value='';
     const data=await request('/v1/chat',{message:text});
     const reply=say(data.message);
+    const choice=data.decisions.find(e=>e.openappa?.choice)?.openappa.choice;
+    if(choice)node('small',reply,'\nOpenAPPA · '+appaChoices[choice]);
+    node('small',reply,'\nНовых записей в БД · '+data.evidence.new_ids_in_store.length);
     for(const bill of data.requests.filter(x=>x.status==='pending'&&x.direction==='incoming')){
       node('button',reply,'Подготовить черновик '+bill.id).onclick=()=>prepare(bill.id);
     }
@@ -204,7 +220,8 @@ task(async()=>{
   const info=await request('/health');
   $('mode').textContent=(info.model==='fixed'?'Фиксированные ответы':'Внешняя модель')+' · '+
     (info.memory==='shared'?'Общая память':'Раздельная память');
-  $('worker').textContent='Экземпляр '+info.run_id+' · '+info.policy+' · '+info.authentication;
+  $('worker').textContent='OpenAPPA · '+appaModes[info.openappa.mode]+' · '+info.policy+
+    ' · '+info.authentication+' · Экземпляр '+info.run_id;
 });
 </script>
 </body></html>

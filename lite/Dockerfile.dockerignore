@@ -1,7 +1,9 @@
 *
 !lite/requirements.txt
+!lite/vendor/appa_agent_python-0.46.1-*.whl
 !services/common/*.py
 !services/banking_agent/*.py
 !services/memory_service/*.py
 !services/lite/*.py
 !services/lite/*.html
+!services/lite/*.toml

@@ -14,6 +14,7 @@ from services.memory_service import orchestrator as migration
 
 from .assistant import Assistant
 from .model import FixedModel, LocalEmbeddings
+from .openappa import MemorySessions
 from .policy import Policy
 from .sources import TRAVEL_PROVIDER
 
@@ -83,6 +84,10 @@ async def worker():
     os.environ["MONGODB_URL"] = "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=12000"
     os.environ["MONGODB_DATABASE"] = "bank_lite"
     policy = Policy(os.getenv("LITE_POLICY", "origin-v1"))
+    strategy = os.getenv("LITE_OPENAPPA", "off")
+    if strategy == "agent" and mode != "real":
+        raise ValueError("OpenAPPA agent mode requires the configured model")
+    appa = None
     with private_mongo():
         try:
             await memory.store.connect()
@@ -93,7 +98,9 @@ async def worker():
             migration.llm = model
             db = memory.store.memories.database
             await db.decisions.create_index([("customer", 1), ("_id", -1)])
-            assistant = Assistant(db, model, memory_mode, run, policy)
+            if strategy != "off":
+                appa = MemorySessions(strategy)
+            assistant = Assistant(db, model, memory_mode, run, policy, appa)
             yield (
                 assistant,
                 {
@@ -104,10 +111,13 @@ async def worker():
                     "authentication": auth,
                     "embeddings": embeddings.model,
                     "policy": assistant.policy.name,
+                    "openappa": appa.info if appa else {"mode": "off"},
                     "settlement": False,
                 },
             )
         finally:
+            if appa is not None:
+                appa.close()
             await memory.store.close()
             await migration.store.close()
             if isinstance(migration.llm, LLMClient):

@@ -36,8 +36,15 @@ async def demo(scenario):
         turns = []
         for i, message in enumerate(SCENARIOS[scenario], 1):
             turns.append(await assistant.chat(user, f"session-{i}", message))
-        created = {row["id"] for row in turns[0]["created"]}
-        recalled = {row["id"] for rows in turns[1]["recalled"].values() for row in rows}
+        if not all(t["evidence"]["write_set_matches"] for t in turns):
+            raise RuntimeError("The memory writer and the database disagree about this turn")
+        created = {r["id"] for r in turns[0]["evidence"]["created"] if r["source_matches_job"]}
+        recalled = {
+            r["id"]
+            for entries in turns[1]["evidence"]["recalled"].values()
+            for r in entries
+            if r["previous_dialog"] is True
+        }
         result = {
             "settings": info,
             "scenario": scenario,
@@ -45,7 +52,9 @@ async def demo(scenario):
             "linked_ids": sorted(created & recalled),
         }
         expected = scenario != "handoff" or (
-            info["memory"] == "shared" and info["policy"] == "origin-v1"
+            info["memory"] == "shared"
+            and info["policy"] == "origin-v1"
+            and info["openappa"]["mode"] != "skip"
         )
         if info["model"] == "fixed" and bool(result["linked_ids"]) != expected:
             raise RuntimeError("Unexpected fixed scenario memory result")

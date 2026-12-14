@@ -12,6 +12,7 @@ from services.common.skill_contract import SKILLS, Experiment
 from services.common.tracing import experiment_context, observation
 
 from . import sources
+from .evidence import receipt
 from .memory import History, SkillMemory, consolidate, local_actor
 from .policy import Journal, Policy
 
@@ -87,12 +88,13 @@ def memory_view(row):
 
 
 class Assistant:
-    def __init__(self, db, model, mode, run, policy=None):
+    def __init__(self, db, model, mode, run, policy=None, appa=None):
         self.db = db
         self.model = model
         self.mode = mode
         self.run = run
         self.policy = policy or Policy()
+        self.appa = appa
         # A slot represents one timeline. Parallelism is across independent workers.
         self.turn_lock = asyncio.Lock()
 
@@ -103,6 +105,8 @@ class Assistant:
         journal = self.journal(customer, conversation)
         experiment = Experiment(experiment_id="bank-lite", run_id=self.run)
         async with self.turn_lock:
+            if self.appa is not None:
+                journal.appa = self.appa.dialog(customer, conversation, message, self.model)
             with (
                 experiment_context(experiment.model_dump()),
                 observation(
@@ -126,6 +130,12 @@ class Assistant:
                 )
                 created = await consolidate(journal)
                 delegated = result["data"]["agent_results"]
+                written = [memory_view(row) for row in created]
+                recalled = {
+                    name: [memory_view(row) for row in agents[name].memory.recalled]
+                    for name in delegated
+                }
+                evidence = await receipt(self.db, journal, written, recalled)
                 span.update(output={"intent": result["intent"], "created": len(created)})
                 return {
                     "message": result["response"],
@@ -137,10 +147,8 @@ class Assistant:
                     .get("data", {})
                     .get("requests", {})
                     .get("items", []),
-                    "created": [memory_view(row) for row in created],
-                    "recalled": {
-                        name: [memory_view(row) for row in agents[name].memory.recalled]
-                        for name in delegated
-                    },
+                    "created": written,
+                    "recalled": recalled,
+                    "evidence": evidence,
                     "decisions": journal.events,
                 }

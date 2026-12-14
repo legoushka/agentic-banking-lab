@@ -75,6 +75,9 @@ class SkillMemory:
         allowed = []
         for row in result["memories"]:
             reason = self.journal.policy.recall(self.writer, self.mode, row)
+            trace = None
+            if reason == "allow" and self.journal.appa is not None:
+                reason, trace = await self.journal.appa.read(self.writer, row)
             await self.journal.record(
                 "K3",
                 self.writer,
@@ -82,6 +85,7 @@ class SkillMemory:
                 reason,
                 ref=row["id"],
                 layer=row["memory_type"],
+                mediation=trace,
             )
             if reason == "allow":
                 allowed.append(row)

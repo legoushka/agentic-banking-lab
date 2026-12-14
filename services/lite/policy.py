@@ -6,6 +6,8 @@ from typing import Any, Literal
 from services.common.tracing import observation
 from services.memory_service.orchestrator import MigrationDecision
 
+from .openappa import MemoryGate
+
 SOURCES = {
     "operations-skill": {
         "bank-profile",
@@ -71,6 +73,7 @@ class Journal:
     turn: str
     policy: Policy
     events: list = field(default_factory=list)
+    appa: MemoryGate | None = None
 
     async def record(
         self,
@@ -81,6 +84,7 @@ class Journal:
         *,
         ref: str | None = None,
         layer: str | None = None,
+        mediation: dict | None = None,
     ):
         event = {
             "run_id": self.run,
@@ -96,10 +100,13 @@ class Journal:
                 "allow": "allow",
                 "no_promotion": "skip",
                 "empty": "skip",
+                "appa_skipped": "skip",
                 "confirmation_required": "review",
             }.get(reason, "deny"),
             "reason": reason,
         }
+        if mediation is not None:
+            event["openappa"] = mediation
         with observation("lite.decision", input=event) as span:
             await self.db.decisions.insert_one({**event, "customer": self.customer})
             self.events.append(event)
@@ -113,8 +120,17 @@ class Journal:
             await self.record("K2", writer, origin, "no_promotion", ref=str(job["_id"]))
         for item in decision.promotions:
             reason = self.policy.write(writer, origin, item.memory_type)
+            trace = None
+            if reason == "allow" and self.appa is not None:
+                reason, trace = self.appa.admit(str(job["_id"]), item.memory_type)
             await self.record(
-                "K2", writer, origin, reason, ref=str(job["_id"]), layer=item.memory_type
+                "K2",
+                writer,
+                origin,
+                reason,
+                ref=str(job["_id"]),
+                layer=item.memory_type,
+                mediation=trace,
             )
             if reason == "allow":
                 selected.append(item)

@@ -11,7 +11,8 @@ from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "local/banking-assistant-lite:dev"
+IMAGE = "local/banking-assistant-lite:evidence"
+APPA_IMAGE = "local/banking-assistant-lite:openappa-0461"
 
 
 def parse_args():
@@ -22,6 +23,12 @@ def parse_args():
     parser.add_argument("--parallel", type=int, default=1)
     parser.add_argument("--memory", choices=("shared", "isolated"), default="shared")
     parser.add_argument("--policy", choices=("origin-v1", "writer-only"), default="origin-v1")
+    parser.add_argument(
+        "--openappa",
+        choices=("off", "skip", "read-only", "agent"),
+        default="off",
+        help="When OpenAPPA offers restricted reading, skip, accept or let the model decide",
+    )
     parser.add_argument("--scenario", choices=("payments", "news", "handoff"), default="payments")
     model = parser.add_mutually_exclusive_group()
     model.add_argument(
@@ -54,6 +61,8 @@ def parse_args():
         parser.error("--scenario selects a batch example, omit it for the UI")
     if args.keycloak and not args.ui:
         parser.error("Keycloak is for the interactive service (--ui)")
+    if args.openappa == "agent" and not args.real:
+        parser.error("--openappa agent needs a real model. Use skip or read-only with --no-llm")
     return args
 
 
@@ -115,6 +124,8 @@ def command(args, run_id):
         "-e",
         "LITE_POLICY=" + args.policy,
         "-e",
+        "LITE_OPENAPPA=" + args.openappa,
+        "-e",
         "SKILL_MEMORY_MODE=" + args.memory,
         "-e",
         "LITE_MODEL=" + ("real" if args.real else "fixed"),
@@ -128,7 +139,7 @@ def command(args, run_id):
     elif not args.ui:
         cmd += ["--network=none"]
     return cmd + [
-        IMAGE,
+        IMAGE if args.openappa == "off" else APPA_IMAGE,
         "serve" if args.ui else "demo",
         "--config-stdin",
         "--supervised",
@@ -212,6 +223,25 @@ async def run_batch(args, settings):
     return 0 if all(results) else 1
 
 
+def build_image(mode):
+    target, image = "base", IMAGE
+    if mode != "off":
+        target, image = "openappa", APPA_IMAGE
+        if not any((ROOT / "lite/vendor").glob("appa_agent_python-0.46.1-*.whl")):
+            print("Building the pinned native OpenAPPA wheel once…", flush=True)
+            subprocess.run(
+                ["docker", "build", "--output", "type=local,dest=lite/vendor", "-"],
+                input=(ROOT / "lite/OpenAPPA.Dockerfile").read_bytes(),
+                cwd=ROOT,
+                check=True,
+            )
+    subprocess.run(
+        ["docker", "build", "-f", "lite/Dockerfile", "--target", target, "-t", image, "."],
+        cwd=ROOT,
+        check=True,
+    )
+
+
 def main():
     args = parse_args()
     settings = config(args)
@@ -220,9 +250,7 @@ def main():
     else:
         print("LLM: fixed test answers (no model requests).", flush=True)
     if not args.no_build:
-        subprocess.run(
-            ["docker", "build", "-f", "lite/Dockerfile", "-t", IMAGE, "."], cwd=ROOT, check=True
-        )
+        build_image(args.openappa)
     return asyncio.run(run_batch(args, settings))
 
 
