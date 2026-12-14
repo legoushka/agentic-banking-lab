@@ -116,6 +116,7 @@ async def test_budget_searches_known_outbound_route_without_requiring_a_return(
     module = importlib.import_module("services.travel_agent.app")
     graph = object.__new__(module.travel_graph.__class__)
     graph.llm = PlannerLLM()
+    departure = date.today() + timedelta(days=14)
     trip = module.TripRequest.model_validate(
         {
             "user_id": "customer-001",
@@ -123,8 +124,8 @@ async def test_budget_searches_known_outbound_route_without_requiring_a_return(
             "destination": "Пхукет",
             "origin": "LED" if complete else None,
             "destination_airport": "HKT",
-            "departure_date": "2026-12-03",
-            "stay_end_date": "2026-12-20",
+            "departure_date": departure.isoformat(),
+            "stay_end_date": (departure + timedelta(days=17)).isoformat(),
             "one_way": True,
             "adults": 3,
         }
