@@ -15,6 +15,7 @@ from services.memory_service import orchestrator as migration
 from .assistant import Assistant
 from .model import FixedModel, LocalEmbeddings
 from .policy import Policy
+from .sources import TRAVEL_PROVIDER
 
 
 @contextmanager
@@ -54,7 +55,7 @@ def private_mongo():
 
 
 def settings():
-    mode = os.getenv("LITE_MODEL", "fixed")
+    mode = os.getenv("LITE_MODEL", "real")
     memory_mode = os.getenv("SKILL_MEMORY_MODE", "shared")
     auth = os.getenv("LITE_AUTH", "demo")
     if mode not in {"fixed", "real"} or memory_mode not in {"shared", "isolated"}:
@@ -99,6 +100,7 @@ async def worker():
                     "run_id": run,
                     "memory": memory_mode,
                     "model": mode,
+                    "travel_partner": TRAVEL_PROVIDER,
                     "authentication": auth,
                     "embeddings": embeddings.model,
                     "policy": assistant.policy.name,

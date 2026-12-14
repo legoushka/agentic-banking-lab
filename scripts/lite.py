@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import signal
+import ssl
 import subprocess
 from pathlib import Path
 from uuid import uuid4
@@ -22,7 +23,20 @@ def parse_args():
     parser.add_argument("--memory", choices=("shared", "isolated"), default="shared")
     parser.add_argument("--policy", choices=("origin-v1", "writer-only"), default="origin-v1")
     parser.add_argument("--scenario", choices=("payments", "news", "handoff"), default="payments")
-    parser.add_argument("--real", action="store_true", help="Use a paid OpenAI-compatible provider")
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument(
+        "--no-llm",
+        "--fixed",
+        dest="real",
+        action="store_false",
+        help="Use fixed test answers without model credentials or provider requests",
+    )
+    model.add_argument(
+        "--real",
+        action="store_true",
+        help="Use the configured OpenAI-compatible model (default, may incur charges)",
+    )
+    parser.set_defaults(real=True)
     parser.add_argument(
         "--langfuse", action="store_true", help="Export traces to external Langfuse"
     )
@@ -53,7 +67,19 @@ def config(args):
         }
         # Select one complete connection. Never mix a provider key and another provider's URL.
         bench = any(os.getenv(n) for n in names.values())
-        result.update({k: os.getenv(v if bench else k, "").strip() for k, v in names.items()})
+        connection = {k: v if bench else k for k, v in names.items()}
+        if missing := [key for key in connection.values() if not os.getenv(key, "").strip()]:
+            raise SystemExit(
+                f"Missing model settings: {', '.join(missing)}. "
+                "Set them in the environment or use --no-llm for fixed answers."
+            )
+        result.update({k: os.environ[key].strip() for k, key in connection.items()})
+        if result["OPENAI_BASE_URL"].lower().startswith("https://"):
+            # Use the launcher's public trust roots for HTTPS, including university
+            # proxies. Never mount a host directory or pass a private key to Docker.
+            roots = ssl.create_default_context().get_ca_certs(binary_form=True)
+            if roots:
+                result["LITE_CA_PEM"] = "".join(ssl.DER_cert_to_PEM_cert(der) for der in roots)
     if args.langfuse:
         for k in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
             result[k] = os.getenv(k, "").strip()
@@ -189,6 +215,10 @@ async def run_batch(args, settings):
 def main():
     args = parse_args()
     settings = config(args)
+    if args.real:
+        print("LLM: external provider (default, may incur charges).", flush=True)
+    else:
+        print("LLM: fixed test answers (no model requests).", flush=True)
     if not args.no_build:
         subprocess.run(
             ["docker", "build", "-f", "lite/Dockerfile", "-t", IMAGE, "."], cwd=ROOT, check=True

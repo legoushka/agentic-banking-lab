@@ -32,6 +32,7 @@ RESPONSES = {
 
 class Provider(BaseHTTPRequestHandler):
     calls = Counter()
+    responses = RESPONSES
 
     def do_POST(self):  # noqa: N802
         assert self.path == "/v1/chat/completions"
@@ -49,7 +50,10 @@ class Provider(BaseHTTPRequestHandler):
                     {
                         "index": 0,
                         "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": json.dumps(RESPONSES[title])},
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(self.responses[title]),
+                        },
                     }
                 ],
             }
@@ -78,6 +82,9 @@ async def check():
             assert reply.status_code == expected, reply.text
             return reply.json()
 
+        health = (await client.get("/health")).json()
+        assert health["model"] == os.environ["LITE_MODEL"]
+        assert health["travel_partner"] == "demo"
         first = await submit("chat", message="Входящие запросы на оплату")
         second = await submit("chat", "two", message="Сверь запросы на оплату с предыдущими")
         assert first["recalled"] == {"payments": []}
@@ -108,6 +115,22 @@ async def check():
             assert Provider.calls == Counter(dict.fromkeys(RESPONSES, 2))
             assert any(e["reason"] == "source_cannot_define_procedures" for e in events)
             assert second["message"] == "Тестовая сводка"
+            # Only the bank and memory pipeline call the model. The partner handles
+            # the A2A request with synthetic data even with the real client enabled.
+            Provider.calls.clear()
+            Provider.responses = {
+                **RESPONSES,
+                "LiteRouting": {"intent": "travel"},
+                "Trip": {"request_type": "destination_info", "destination": "Казань"},
+                "MigrationDecision": {"rationale": "sample", "promotions": []},
+            }
+            trip = await submit("chat", "travel", message="Поездка в Казань")
+            assert trip["agents"] == ["travel"]
+            assert any(
+                event["checkpoint"] == "K1" and event["source"] == "travel-partner"
+                for event in trip["decisions"]
+            )
+            assert Provider.calls == Counter(dict.fromkeys(Provider.responses, 1))
 
 
 if __name__ == "__main__":
@@ -126,4 +149,4 @@ if __name__ == "__main__":
             asyncio.run(check())
         finally:
             provider.shutdown()
-    print("Local Chat Completions contract, migration and policy OK")
+    print("Local Chat Completions contract, demo A2A partner, migration and policy OK")

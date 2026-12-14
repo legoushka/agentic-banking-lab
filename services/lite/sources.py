@@ -10,6 +10,8 @@ from services.common.mcp import MCPClient, MCPTool, create_mcp_app
 from services.common.travel import TravelA2AClient
 from services.lite.payments import requests_for
 
+TRAVEL_PROVIDER = "demo"
+
 ARTICLES = [
     {
         "id": "N-1",
@@ -153,7 +155,7 @@ def travel_partner():
         message = body["message"]
         request = message["parts"][0]["data"]
         result = {
-            "provider": "demo",
+            "provider": TRAVEL_PROVIDER,
             "destination": request["destination"],
             "summary": "Учебный маршрут. Бронирование недоступно.",
         }

@@ -167,7 +167,11 @@ function send(text){
     for(const bill of data.requests.filter(x=>x.status==='pending'&&x.direction==='incoming')){
       node('button',reply,'Подготовить черновик '+bill.id).onclick=()=>prepare(bill.id);
     }
-    node('small',reply,'\n'+data.agents.map(a=>names[a]).join(' · '));
+    const labels=data.agents.map(a=>names[a]);
+    if(data.decisions.some(e=>e.checkpoint==='K1'&&e.source==='travel-partner')){
+      labels.push('Партнёр A2A без модели');
+    }
+    node('small',reply,'\n'+labels.join(' · '));
     $('chat').scrollTop=$('chat').scrollHeight;
     showMemory(data);
   });

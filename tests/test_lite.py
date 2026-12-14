@@ -123,14 +123,71 @@ async def test_fixed_embedding_is_repeatable():
     assert await local.embed("Портфель") != await local.embed("Маршрут")
 
 
-def test_launcher_defaults_are_offline_and_bounded(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["lite.py"])
+@pytest.mark.parametrize("flag", ["--no-llm", "--fixed"])
+def test_offline_launch_ignores_model_settings_and_stays_bounded(monkeypatch, flag):
+    monkeypatch.setenv("BENCH_LLM_API_KEY", "unused-fixture")
+    monkeypatch.setattr(sys, "argv", ["lite.py", flag])
     args = lite.parse_args()
     command = lite.command(args, "run")
     assert lite.config(args) == b"{}"
     assert "--network=none" in command
     assert "--rm" in command and "--memory=768m" in command
     assert args.parallel == 1 and "LITE_MODEL=fixed" in command
+
+
+@pytest.mark.parametrize("argv", [[], ["--ui"], ["--real"]])
+def test_real_model_is_default_and_config_is_not_on_command_line(monkeypatch, argv):
+    monkeypatch.setattr(sys, "argv", ["lite.py", *argv])
+    monkeypatch.setenv("BENCH_LLM_API_KEY", "only-on-stdin")
+    monkeypatch.setenv("BENCH_LLM_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("BENCH_LLM_MODEL", "test-model")
+    monkeypatch.setattr(
+        lite.ssl,
+        "create_default_context",
+        lambda: SimpleNamespace(get_ca_certs=lambda **_: [b"ca"]),
+    )
+    args = lite.parse_args()
+    command = lite.command(args, "run")
+    config = json.loads(lite.config(args))
+    assert "LITE_MODEL=real" in command and "--network=none" not in command
+    assert "only-on-stdin" not in " ".join(command)
+    assert config["OPENAI_API_KEY"] == "only-on-stdin"
+    assert config["OPENAI_MODEL"] == "test-model"
+    assert config["LITE_CA_PEM"] == lite.ssl.DER_cert_to_PEM_cert(b"ca")
+
+
+def test_real_worker_default_and_openai_fallback(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py"])
+    for suffix in ("API_KEY", "BASE_URL", "MODEL"):
+        monkeypatch.delenv("BENCH_LLM_" + suffix, raising=False)
+    monkeypatch.delenv("LITE_MODEL", raising=False)
+    monkeypatch.setenv("LITE_AUTH", "demo")
+    values = {
+        "OPENAI_BASE_URL": "http://127.0.0.1:8000/v1",
+        "OPENAI_API_KEY": "fixture",
+        "OPENAI_MODEL": "test-model",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    assert json.loads(lite.config(lite.parse_args())) == values
+    assert settings()[0] == "real"
+
+
+def test_launcher_requires_complete_model_settings_before_build(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py"])
+    monkeypatch.setenv("BENCH_LLM_MODEL", "fixture")
+    monkeypatch.delenv("BENCH_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "do-not-mix")
+    monkeypatch.setattr(lite.subprocess, "run", lambda *a, **k: pytest.fail("Docker started"))
+    with pytest.raises(SystemExit, match="BENCH_LLM_API_KEY.*--no-llm"):
+        lite.main()
+
+
+def test_conflicting_model_flags_are_rejected(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--real", "--no-llm"])
+    with pytest.raises(SystemExit) as exc:
+        lite.parse_args()
+    assert exc.value.code == 2
 
 
 def test_incomplete_settings_fail_closed(monkeypatch):

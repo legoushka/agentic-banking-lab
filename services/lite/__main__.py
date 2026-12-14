@@ -7,6 +7,7 @@ import os
 import select
 import signal
 import sys
+import tempfile
 import threading
 
 SCENARIOS = {
@@ -66,8 +67,10 @@ def main():
     parser.add_argument("--config-stdin", action="store_true")
     parser.add_argument("--supervised", action="store_true")
     args = parser.parse_args()
+    ca_pem = None
     if args.config_stdin:
         config = json.loads(sys.stdin.readline())
+        ca_pem = config.pop("LITE_CA_PEM", None)
         if set(config) - {
             "OPENAI_API_KEY",
             "OPENAI_BASE_URL",
@@ -82,6 +85,18 @@ def main():
         }:
             parser.error("Unexpected worker setting")
         os.environ.update(config)
+    if ca_pem:
+        # A trust bundle can exceed the size limit of a Linux environment variable.
+        # HTTPX loads the public certificates from the worker's private tmpfs.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", suffix=".pem") as bundle:
+            bundle.write(ca_pem)
+            bundle.flush()
+            os.environ["SSL_CERT_FILE"] = bundle.name
+            return run(args)
+    return run(args)
+
+
+def run(args):
     if args.supervised:
         threading.Thread(target=watch_parent, daemon=True).start()
     if args.command == "serve":
