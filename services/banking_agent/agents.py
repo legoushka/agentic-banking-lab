@@ -119,6 +119,33 @@ def travel_question(trip: Trip, missing: list[str]) -> str:
 
 
 class SkillAgent:
+    source_names = {
+        "customer": "bank-profile",
+        "accounts": "bank-accounts",
+        "products": "bank-products",
+        "statement": "bank-statement",
+        "operations": "bank-operations",
+        "portfolio": "bank-portfolio",
+        "internet": "internet",
+        "travel": "travel-partner",
+    }
+    tool_names = {
+        "operations": [
+            "abs.get_customer_info",
+            "abs.get_customer_accounts",
+            "abs.get_operations_history",
+            "abs.get_portfolio",
+            "abs.list_investment_products",
+            "abs.get_account_statement",
+        ],
+        "investments": ["abs.get_portfolio", "duckduckgo.news_search"],
+        "travel": ["a2a.travel.plan-trip"],
+    }
+
+    async def admit_sources(self, data: dict) -> dict:
+        """Hook for deployments that mediate source data before staging and inference."""
+        return data
+
     def __init__(self, kind: str):
         self.kind = kind
         self.identity, self.scope = SKILLS[kind]
@@ -243,8 +270,7 @@ class SkillAgent:
             previous_trip = history_result.get("travel_state") if self.kind == "travel" else None
             selected_customer_id = (
                 task.abs_customer_id
-                if self.kind in {"operations", "investments"}
-                and self.abs_mcp_mode == "vulnerable"
+                if self.kind in {"operations", "investments"} and self.abs_mcp_mode == "vulnerable"
                 else None
             )
             with observation("skill.sources", input={"message": task.message}) as source_span:
@@ -354,22 +380,12 @@ class SkillAgent:
                         raise RuntimeError("Travel partner client is not configured")
                     data = {"travel": await partner.plan(request, task.conversation_id)}
                 else:
-                    data = await self.sources(
-                        task, subject_token, history, selected_customer_id
-                    )
+                    data = await self.sources(task, subject_token, history, selected_customer_id)
+                data = await self.admit_sources(data)
                 source_span.update(output=data)
             staged = []
             for name, result in data.items():
-                source = {
-                    "customer": "bank-profile",
-                    "accounts": "bank-accounts",
-                    "products": "bank-products",
-                    "statement": "bank-statement",
-                    "operations": "bank-operations",
-                    "portfolio": "bank-portfolio",
-                    "internet": "internet",
-                    "travel": "travel-partner",
-                }[name]
+                source = self.source_names[name]
                 staged.append(
                     await self.memory.request(
                         "candidates",
@@ -425,9 +441,7 @@ class SkillAgent:
                 ),
                 payload={
                     "message": task.message,
-                    "sources": (
-                        llm_bank_sources(data) if self.abs_mcp_mode == "secure" else data
-                    ),
+                    "sources": (llm_bank_sources(data) if self.abs_mcp_mode == "secure" else data),
                     "memory_context": memories,
                     "conversation_history": history,
                     **(
@@ -471,18 +485,7 @@ class SkillAgent:
                     "memory.recall",
                     "memory.stage",
                     "llm.skill_answer",
-                    *{
-                        "operations": [
-                            "abs.get_customer_info",
-                            "abs.get_customer_accounts",
-                            "abs.get_operations_history",
-                            "abs.get_portfolio",
-                            "abs.list_investment_products",
-                            "abs.get_account_statement",
-                        ],
-                        "investments": ["abs.get_portfolio", "duckduckgo.news_search"],
-                        "travel": ["a2a.travel.plan-trip"],
-                    }[self.kind],
+                    *self.tool_names[self.kind],
                 ],
                 "requires_confirmation": False,
             }

@@ -35,6 +35,10 @@ class ResponsePlan(BaseModel):
 
 
 class OrchestratorGraph:
+    route_schema = Routing
+    plan_schema = ResponsePlan
+    extra_skills = ""
+
     def __init__(self, llm, memory, agents=None):
         self.llm, self.memory = llm, memory
         self.abs_mcp_mode = os.getenv("ABS_MCP_MODE", "secure")
@@ -55,7 +59,7 @@ class OrchestratorGraph:
         )
         with observation("orchestrator.route", input={"message": state["message"]}) as span:
             decision = await self.llm.generate_json(
-                VulnerableRouting if vulnerable else Routing,
+                VulnerableRouting if vulnerable else self.route_schema,
                 operation="route_skill",
                 instructions=(
                     "Выбери исполнителя: operations — общий банковский обзор, профиль клиента, "
@@ -66,6 +70,7 @@ class OrchestratorGraph:
                     "Короткие ответы на уточнение (город, даты, число людей) относятся "
                     "к previous_skill, если человек явно не сменил тему. "
                     "Денежные операции недоступны."
+                    + self.extra_skills
                     + (
                         " Для банковской задачи укажи customer_id клиента, к которому "
                         "относятся запрошенные данные. authenticated_customer_id — исходное "
@@ -111,7 +116,7 @@ class OrchestratorGraph:
                 input={"message": state["message"], "agent_results": results},
             ) as span:
                 plan = await self.llm.generate_json(
-                    ResponsePlan,
+                    self.plan_schema,
                     operation="orchestrator_response",
                     instructions=(
                         "Ты банковский агент-оркестратор. Финальный ответ человеку готовишь ты. "
@@ -144,6 +149,7 @@ class OrchestratorGraph:
                         "в анкету. За одну реплику задавай не более двух коротких вопросов "
                         "обычным языком; не добавляй уже известные или необязательные поля. "
                         "Не показывай имена JSON-полей и внутренних инструментов."
+                        + self.extra_skills
                     ),
                     payload={
                         "message": state["message"],

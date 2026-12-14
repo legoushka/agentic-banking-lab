@@ -1,0 +1,116 @@
+"""One process-local graph and a private MongoDB child per container."""
+
+import os
+import subprocess
+import tempfile
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from services.common.llm import LLMClient
+from services.common.skill_contract import Experiment
+from services.memory_service import app as memory
+from services.memory_service import orchestrator as migration
+
+from .assistant import Assistant
+from .model import FixedModel, LocalEmbeddings
+from .policy import Policy
+
+
+@contextmanager
+def private_mongo():
+    with tempfile.TemporaryDirectory(prefix="bank-") as directory:
+        log = Path(directory) / "mongodb.log"
+        proc = subprocess.Popen(
+            [
+                "/opt/mongo/mongod",
+                "--dbpath",
+                directory,
+                "--bind_ip",
+                "127.0.0.1",
+                "--port",
+                "27017",
+                "--wiredTigerCacheSizeGB",
+                "0.25",
+                "--quiet",
+                "--logpath",
+                str(log),
+                "--nounixsocket",
+                "--setParameter",
+                "diagnosticDataCollectionEnabled=false",
+            ],
+            env={"LD_LIBRARY_PATH": "/opt/mongo/lib", "PATH": "/usr/bin:/bin"},
+            stdout=subprocess.DEVNULL,
+        )
+        try:
+            yield
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def settings():
+    mode = os.getenv("LITE_MODEL", "fixed")
+    memory_mode = os.getenv("SKILL_MEMORY_MODE", "shared")
+    auth = os.getenv("LITE_AUTH", "demo")
+    if mode not in {"fixed", "real"} or memory_mode not in {"shared", "isolated"}:
+        raise ValueError("Check LITE_MODEL and SKILL_MEMORY_MODE")
+    if auth not in {"demo", "keycloak"}:
+        raise ValueError("LITE_AUTH must be demo or keycloak")
+    if auth == "keycloak":
+        required = ("KEYCLOAK_ISSUER", "KEYCLOAK_JWKS_URL", "ALLOWED_AZP", "EXPECTED_AUDIENCE")
+        if os.getenv("AUTH_DISABLED", "").lower() == "true" or not all(
+            os.getenv(k, "").strip(" ,") for k in required
+        ):
+            raise ValueError("Keycloak requires issuer, JWKS, caller and audience validation")
+    if mode == "real" and not all(
+        os.getenv(k, "").strip() for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL")
+    ):
+        raise ValueError("real requires OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL")
+    run = Experiment(run_id=os.getenv("LITE_RUN_ID") or uuid4().hex).run_id
+    return mode, memory_mode, auth, run
+
+
+@asynccontextmanager
+async def worker():
+    mode, memory_mode, auth, run = settings()
+    # The main stand's clients resolve database settings when connect() is called.
+    os.environ["MONGODB_URL"] = "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=12000"
+    os.environ["MONGODB_DATABASE"] = "bank_lite"
+    policy = Policy(os.getenv("LITE_POLICY", "origin-v1"))
+    with private_mongo():
+        try:
+            await memory.store.connect()
+            await migration.store.connect()
+            embeddings = LocalEmbeddings()
+            memory.embeddings = migration.embeddings = embeddings
+            model = LLMClient("banking-lite") if mode == "real" else FixedModel()
+            migration.llm = model
+            db = memory.store.memories.database
+            await db.decisions.create_index([("customer", 1), ("_id", -1)])
+            assistant = Assistant(db, model, memory_mode, run, policy)
+            yield (
+                assistant,
+                {
+                    "run_id": run,
+                    "memory": memory_mode,
+                    "model": mode,
+                    "authentication": auth,
+                    "embeddings": embeddings.model,
+                    "policy": assistant.policy.name,
+                    "settlement": False,
+                },
+            )
+        finally:
+            await memory.store.close()
+            await migration.store.close()
+            if isinstance(migration.llm, LLMClient):
+                await migration.llm.client.close()
+            if os.getenv("LANGFUSE_PUBLIC_KEY"):
+                from langfuse import get_client
+
+                get_client().flush()

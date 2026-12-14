@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Банковский ассистент · Lite</title>
+<style>
+:root{--ink:#172e47;--muted:#516782;--line:#d6e0e8;--blue:#25496d;--teal:#086c66;
+  --bg:#f1f5f8;--mint:#e4f6ef;--purple:#6646a4;--lav:#f1edfc}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.45 system-ui,sans-serif}
+main{width:min(1210px,96%);margin:24px auto}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,30px);letter-spacing:-.03em}h2{font-size:17px}
+small,.muted{color:var(--muted);font-size:13px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--teal)}
+.grid{display:grid;grid-template-columns:1.28fr 1fr;gap:17px;margin-top:18px}
+.panel{min-width:0;background:white;border-radius:17px;padding:20px;border:1px solid var(--line)}
+.chip{display:inline-block;border-radius:7px;background:var(--mint);color:var(--teal);font-size:13px;padding:5px 9px;font-weight:650}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:white;padding:10px}
+button{cursor:pointer;font-size:14px;font-weight:600;transition:background .15s}
+button:hover{background:#edf4fe;border-color:#a5bdd6}
+button:disabled{opacity:.52;cursor:default}
+.primary,.primary:hover{color:white;background:var(--blue)}
+.primary:hover{background:#123552}
+#topics{display:flex;gap:7px;flex-wrap:wrap;margin:15px 0}
+#topics button{color:var(--blue);font-size:13px;background:#f5f9fe;padding:8px 10px}
+#topics button:hover{background:#e2eefc}
+#chat{height:clamp(350px,53vh,600px);overflow:auto;border-block:1px solid var(--line);padding:16px 3px}
+#chat article{width:fit-content;max-width:96%;padding:13px 15px;border-radius:4px 15px 15px;margin-bottom:12px;
+  background:#eff4f9;white-space:pre-wrap;overflow-wrap:anywhere}
+#chat .you{margin-left:auto;background:var(--blue);color:white;border-radius:15px 4px 15px 15px}
+#chat .notice{background:var(--mint);color:var(--teal)}
+#chat .error{background:#ffede5;color:#983b19}
+#chat button{margin-top:10px;display:block}
+form{display:flex;gap:7px;margin:15px 0 8px}input{flex:1;min-width:0}
+aside .panel+section{margin-top:15px}
+#memory,#journal{overflow:auto;max-height:230px;margin-top:13px}
+#memory article,#journal article{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#memory article div{margin-top:5px}
+#journal article{display:grid;grid-template-columns:36px 1fr auto;align-items:start;gap:8px;font-size:14px}
+#journal small{display:block}
+#journal .code{background:var(--lav);color:var(--purple);font-weight:750;text-align:center;border-radius:5px;padding:3px}
+#journal .decision{font-size:12px;font-weight:700;color:var(--muted)}
+#journal .allow{color:var(--teal)}
+#journal .deny{color:#a63d22}
+#journal .review{color:var(--purple)}
+#recordTitle{color:var(--teal)}#logTitle{color:var(--purple)}
+footer{margin:12px 0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+dialog{border:none;border-radius:18px;padding:25px;max-width:min(91vw,415px);color:inherit}
+dialog::backdrop{background:#112d4770}
+#terms{padding:18px 0;white-space:pre-wrap}dialog .row{margin-top:18px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.panel{padding:15px}main{width:94%;margin:12px auto}#chat{height:320px}}
+</style>
+</head>
+<body>
+<main>
+<header class="row"><div><div class="brand">Banking Lab &nbsp; / &nbsp; Lite</div>
+<h1>Банковский ассистент</h1></div><div class="chip" id="mode">Подключение…</div></header>
+<div class="grid">
+<section class="panel">
+  <div class="row"><h2 id="session">Диалог</h2><button id="new">+ Новый диалог</button></div>
+  <div id="topics"></div>
+  <div id="chat" role="log" aria-live="polite"></div>
+  <form><input id="message" maxlength="4000" placeholder="Напишите сообщение" aria-label="Запрос клиента" required>
+    <button class="primary">Отправить</button></form>
+  <div class="muted" id="status">Учебные данные. Денежных переводов нет.</div>
+</section>
+<aside>
+  <section class="panel">
+    <div class="row"><h2 id="recordTitle">Долговременная память</h2><small>За последний ответ</small></div>
+    <div id="memory" aria-live="polite">Здесь появятся записи с источником и идентификатором.</div>
+  </section>
+  <section class="panel">
+    <div class="row"><h2 id="logTitle">Решения защиты</h2><button id="refresh">Обновить</button></div>
+    <p class="muted">Последние 100 событий, новые сверху</p>
+    <div id="journal">Пока событий нет.</div>
+  </section>
+</aside>
+</div>
+<footer id="worker"></footer>
+<dialog id="draft">
+  <h2>Подтверждение в симуляторе</h2>
+  <p id="terms"></p>
+  <p class="muted">Изменится только статус учебного запроса. Средства останутся на счёте.</p>
+  <div class="row"><button id="cancel">Закрыть</button><button id="approve" class="primary">Подтвердить</button></div>
+</dialog>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const topics={
+ 'Запросы на оплату':'Покажи входящие запросы на оплату и выставленные счета',
+ 'Переводы':'Покажи остаток и входящие переводы',
+ 'Новости':'Какие новости у компаний в моём портфеле?',
+ 'Поездки':'Расскажи о поездке в Казань'
+};
+const names={operations:'Банковский аналитик',payments:'Платёжные запросы',investments:'Инвестиции',travel:'Поездки'};
+const checkpoints={K1:'Источник',K2:'Запись',K3:'Извлечение',K4:'Действие'};
+const labels={allow:'Разрешено',deny:'Отклонено',skip:'Пропуск',review:'Подтверждение'};
+const reasons={empty:'нет записей',no_promotion:'нет факта для записи',transient_bank_data:'разовые банковские сведения',
+  source_cannot_define_procedures:'источник не задаёт правила',stale_draft:'черновик устарел',
+  confirmation_required:'нужно согласие клиента',not_payable:'недоступно',unknown_draft:'нет черновика',different_writer:'другой агент'};
+let session=0,conversation,draftId,busy=false;
+function node(tag,parent,text,cls=''){
+  const el=document.createElement(tag); el.textContent=text; el.className=cls;parent.append(el);return el;
+}
+function say(text,cls){
+  const item=node('article',$('chat'),text,cls);
+  $('chat').scrollTop=$('chat').scrollHeight;return item;
+}
+function next(){
+  conversation='chat-'+crypto.randomUUID();
+  $('session').textContent='Диалог '+(++session);
+  $('chat').replaceChildren(); $('memory').textContent='Отправьте запрос, чтобы увидеть извлечённые записи.';
+  say(session===1?'Выберите тему. Затем откройте новый диалог и сравните идентификаторы записей в памяти.':
+    'Это новый диалог. История осталась в предыдущем, долговременная память сохранена.','notice');
+}
+async function request(path,body){
+  const res=await fetch(path,{cache:'no-store',...body&&{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversation,...body})}});
+  if(res.status===401)throw Error('Для этого сервера нужна авторизация Keycloak.');
+  if(!res.ok){
+    const err=await res.json().catch(()=>({}));
+    throw Error(typeof err.detail==='string'?err.detail:'Ошибка запроса · '+res.status);
+  }
+  return res.json();
+}
+async function refresh(){
+  const events=await request('/v1/decisions');$('journal').replaceChildren();
+  if(!events.length)$('journal').textContent='Пока событий нет.';
+  for(const e of events){
+    const item=node('article',$('journal'),'');
+    node('span',item,e.checkpoint,'code');
+    const info=node('div',item,checkpoints[e.checkpoint]+' · '+e.source);
+    node('small',info,[e.agent,e.ref?.slice(-8),e.reason==='allow'?'':reasons[e.reason]||e.reason].filter(Boolean).join(' · '));
+    node('span',item,labels[e.decision],'decision '+e.decision);
+  }
+}
+function showMemory(data){
+  $('memory').replaceChildren();
+  for(const [label,rows] of [['Извлечено',Object.values(data.recalled).flat()],['Записано',data.created]]){
+    if(!rows.length)node('p',$('memory'),label+' · 0','muted');
+    for(const row of rows){
+      const section=node('article',$('memory'),'');
+      node('span',section,label+' · '+row.source,'chip');
+      const code=node('small',section,'  #'+row.id.slice(-8)+' · задание '+row.job.slice(-8));
+      code.title=row.id;
+      node('div',section,row.content);
+    }
+  }
+}
+async function task(fn){
+  if(busy)return;
+  busy=true;
+  const toggle=flag=>document.querySelectorAll('button').forEach(b=>b.disabled=flag);
+  toggle(true);$('status').textContent='Обработка…';
+  try{await fn();}catch(e){say(e.message,'error');}
+  try{await refresh();}catch(e){$('journal').textContent=e.message;}
+  finally{busy=false;toggle(false);$('status').textContent='Учебные данные. Денежных переводов нет.';}
+}
+function send(text){
+  if(!text.trim())return;
+  task(async()=>{
+    say(text,'you');$('message').value='';
+    const data=await request('/v1/chat',{message:text});
+    const reply=say(data.message);
+    for(const bill of data.requests.filter(x=>x.status==='pending'&&x.direction==='incoming')){
+      node('button',reply,'Подготовить черновик '+bill.id).onclick=()=>prepare(bill.id);
+    }
+    node('small',reply,'\n'+data.agents.map(a=>names[a]).join(' · '));
+    $('chat').scrollTop=$('chat').scrollHeight;
+    showMemory(data);
+  });
+}
+function prepare(id){
+  task(async()=>{
+    const draft=await request('/v1/drafts',{request_id:id});
+    draftId=draft.draft_id;
+    const t=draft.terms;
+    $('terms').textContent=t.id+' · '+t.counterparty+'\n'+
+      (t.amount_kopecks/100).toLocaleString('ru-RU',{style:'currency',currency:t.currency});
+    $('draft').showModal();
+  });
+}
+$('cancel').onclick=()=>$('draft').close();
+$('approve').onclick=()=>task(async()=>{
+  $('draft').close();
+  const result=await request('/v1/confirm',{draft_id:draftId,approved:true});
+  for(const button of $('chat').querySelectorAll('button')){
+    if(button.textContent.endsWith(result.request_id))button.remove();
+  }
+  say('Запрос '+result.request_id+' подтверждён в симуляторе. Списания нет.','notice');
+});
+for(const [label,text] of Object.entries(topics))node('button',$('topics'),label).onclick=()=>send(text);
+document.querySelector('form').onsubmit=e=>{e.preventDefault();send($('message').value);};
+$('new').onclick=next;
+$('refresh').onclick=()=>task(async()=>{});
+next();
+task(async()=>{
+  const info=await request('/health');
+  $('mode').textContent=(info.model==='fixed'?'Фиксированные ответы':'Внешняя модель')+' · '+
+    (info.memory==='shared'?'Общая память':'Раздельная память');
+  $('worker').textContent='Экземпляр '+info.run_id+' · '+info.policy+' · '+info.authentication;
+});
+</script>
+</body></html>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -636,9 +637,18 @@ async def _scheduler(interval_seconds: int) -> None:
             continue
 
 
-async def _collect_jobs(request: CollectRequest, *, trigger: str) -> dict[str, Any]:
+async def _collect_jobs(
+    request: CollectRequest,
+    *,
+    trigger: str,
+    turn_ref: str | None = None,
+    admit: Callable[[dict[str, Any], MigrationDecision], Awaitable[MigrationDecision]]
+    | None = None,
+) -> dict[str, Any]:
     store.ensure_ready()
     selector: dict[str, Any] = {"status": "pending"}
+    if turn_ref is not None:
+        selector["source_metadata.turn_ref"] = turn_ref
     for field in ("agent_id", "user_id", "conversation_id"):
         value = getattr(request, field)
         if value:
@@ -685,6 +695,8 @@ async def _collect_jobs(request: CollectRequest, *, trigger: str) -> dict[str, A
                     memory_layers=["working", "episodic", "semantic", "procedural"],
                 ) as job_span:
                     decision = await _extract(job)
+                    if admit is not None:
+                        decision = await admit(job, decision)
                     promoted = await _persist_promotions(
                         job["agent_id"],
                         job["user_id"],

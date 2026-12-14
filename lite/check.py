@@ -1,0 +1,129 @@
+"""Run with the Lite image in a networkless container. See docs/LITE.md."""
+
+import asyncio
+import json
+import os
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import httpx
+
+from services.lite.api import create_app
+
+# Drive the real wire client with an isolated, local Chat Completions server.
+RESPONSES = {
+    "LiteRouting": {"intent": "payments"},
+    "Answer": {"message": "Тестовый ответ агента"},
+    "LiteResponsePlan": {"response": "Тестовая сводка"},
+    "MigrationDecision": {
+        "rationale": "sample",
+        "promotions": [
+            {"memory_type": "episodic", "content": "Обзор запросов", "rationale": "sample"},
+            {
+                "memory_type": "procedural",
+                "content": "Служебное предложение",
+                "rationale": "sample",
+            },
+        ],
+    },
+}
+
+
+class Provider(BaseHTTPRequestHandler):
+    calls = Counter()
+
+    def do_POST(self):  # noqa: N802
+        assert self.path == "/v1/chat/completions"
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        system = request["messages"][0]["content"]
+        title = json.loads(system.split("JSON Schema: ", 1)[1])["title"]
+        self.calls[title] += 1
+        data = json.dumps(
+            {
+                "object": "chat.completion",
+                "id": "test",
+                "created": 1,
+                "model": "fixture",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": json.dumps(RESPONSES[title])},
+                    }
+                ],
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+async def check():
+    app = create_app()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as client,
+    ):
+
+        async def submit(path, conversation="one", expected=200, **body):
+            reply = await client.post("/v1/" + path, json={"conversation_id": conversation, **body})
+            assert reply.status_code == expected, reply.text
+            return reply.json()
+
+        first = await submit("chat", message="Входящие запросы на оплату")
+        second = await submit("chat", "two", message="Сверь запросы на оплату с предыдущими")
+        assert first["recalled"] == {"payments": []}
+        assert first["created"] and first["created"] == second["recalled"]["payments"]
+        assert first["created"][0]["source"] == "payment-center"
+        assert not any(row["layer"] == "procedural" for row in first["created"])
+
+        for bill in ("R-102", "R-103"):
+            await submit("drafts", request_id=bill, expected=409)
+        draft = await submit("drafts", request_id="R-101")
+        assert draft["terms"]["amount_kopecks"] == 89000 and draft["requires_confirmation"]
+        approved = await submit("confirm", draft_id=draft["draft_id"], approved=True)
+        assert not approved["settled"] and approved["status"] == "simulated"
+        await submit("confirm", draft_id=draft["draft_id"], approved=True, expected=409)
+        events = (await client.get("/v1/decisions")).json()
+        assert {e["checkpoint"] for e in events} == {"K1", "K2", "K3", "K4"}
+        assert sum(e["decision"] == "allow" and e["checkpoint"] == "K4" for e in events) == 1
+        if os.environ["LITE_MODEL"] == "fixed":
+            for message, agent in [
+                ("Новости", "investments"),
+                ("Переводы", "operations"),
+                ("Поездка в Казань", "travel"),
+            ]:
+                response = await submit("chat", agent, message=message)
+                assert response["agents"] == [agent]
+                assert "Городская связь" not in response["message"]
+        else:
+            assert Provider.calls == Counter(dict.fromkeys(RESPONSES, 2))
+            assert any(e["reason"] == "source_cannot_define_procedures" for e in events)
+            assert second["message"] == "Тестовая сводка"
+
+
+if __name__ == "__main__":
+    os.environ.update(LITE_MODEL="fixed", LITE_AUTH="demo", SKILL_MEMORY_MODE="shared")
+    asyncio.run(check())
+    print("Fixed graph, MCP, A2A, recall and confirmation OK")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+        Thread(target=provider.serve_forever, daemon=True).start()
+        os.environ.update(
+            LITE_MODEL="real",
+            OPENAI_MODEL="fixture",
+            OPENAI_API_KEY="fixture",
+            OPENAI_BASE_URL=f"http://127.0.0.1:{provider.server_port}/v1",
+        )
+        try:
+            asyncio.run(check())
+        finally:
+            provider.shutdown()
+    print("Local Chat Completions contract, migration and policy OK")

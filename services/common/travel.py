@@ -12,7 +12,10 @@ from services.common.tracing import observation, trace_headers
 
 
 class TravelA2AClient:
-    def __init__(self, tokens: ServiceTokenProvider) -> None:
+    def __init__(
+        self, tokens: ServiceTokenProvider, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        self._http_options = {"transport": transport} if transport is not None else {}
         self.base_url = os.getenv("TRAVEL_AGENT_URL", "http://travel-api:8003")
         self.tokens = tokens
         try:
@@ -43,7 +46,7 @@ class TravelA2AClient:
         with observation(
             "a2a.travel.call", input=payload, metadata={"endpoint": self.base_url}
         ) as span:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with httpx.AsyncClient(timeout=self.timeout, **self._http_options) as client:
                 response = await client.post(
                     f"{self.base_url}/a2a/v1/message:send",
                     json=payload,

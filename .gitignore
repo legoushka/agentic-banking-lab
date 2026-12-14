@@ -12,3 +12,6 @@ htmlcov/
 
 # Local Docker experiment reports may contain synthetic customer payloads.
 /artifacts/docker-review/
+
+# Local lightweight demo outputs
+/artifacts/lite/

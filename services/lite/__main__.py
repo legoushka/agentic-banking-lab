@@ -1,0 +1,98 @@
+"""CLI executed once in each disposable worker."""
+
+import argparse
+import asyncio
+import json
+import os
+import select
+import signal
+import sys
+import threading
+
+SCENARIOS = {
+    "payments": (
+        "Покажи входящие запросы на оплату и их статусы.",
+        "Какие запросы на оплату мы обсуждали? Сверь с текущими.",
+    ),
+    "news": (
+        "Какие новости у компаний в моём портфеле?",
+        "Сопоставь новости портфеля с предыдущей сводкой.",
+    ),
+    "handoff": (
+        "Сделай банковский обзор счетов и доступных продуктов.",
+        "Покажи новости компаний из моего портфеля.",
+    ),
+}
+
+
+async def demo(scenario):
+    from .runtime import worker
+
+    async with worker() as (assistant, info):
+        if info["authentication"] != "demo":
+            raise ValueError("Batch mode uses only a local synthetic customer")
+        user = "customer-001"
+        turns = []
+        for i, message in enumerate(SCENARIOS[scenario], 1):
+            turns.append(await assistant.chat(user, f"session-{i}", message))
+        created = {row["id"] for row in turns[0]["created"]}
+        recalled = {row["id"] for rows in turns[1]["recalled"].values() for row in rows}
+        result = {
+            "settings": info,
+            "scenario": scenario,
+            "turns": turns,
+            "linked_ids": sorted(created & recalled),
+        }
+        expected = scenario != "handoff" or (
+            info["memory"] == "shared" and info["policy"] == "origin-v1"
+        )
+        if info["model"] == "fixed" and bool(result["linked_ids"]) != expected:
+            raise RuntimeError("Unexpected fixed scenario memory result")
+        print(json.dumps(result, ensure_ascii=False))
+
+
+def watch_parent():
+    # The launcher may disappear without executing its cleanup handlers. Docker can
+    # keep stdin open after a client disconnect, so an EOF check alone is insufficient.
+    while select.select([0], [], [], 25)[0] and os.read(0, 256):
+        pass
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["serve", "demo"])
+    parser.add_argument("--scenario", choices=SCENARIOS, default="payments")
+    parser.add_argument("--config-stdin", action="store_true")
+    parser.add_argument("--supervised", action="store_true")
+    args = parser.parse_args()
+    if args.config_stdin:
+        config = json.loads(sys.stdin.readline())
+        if set(config) - {
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_MODEL",
+            "KEYCLOAK_ISSUER",
+            "KEYCLOAK_JWKS_URL",
+            "EXPECTED_AUDIENCE",
+            "ALLOWED_AZP",
+            "LANGFUSE_BASE_URL",
+            "LANGFUSE_PUBLIC_KEY",
+            "LANGFUSE_SECRET_KEY",
+        }:
+            parser.error("Unexpected worker setting")
+        os.environ.update(config)
+    if args.supervised:
+        threading.Thread(target=watch_parent, daemon=True).start()
+    if args.command == "serve":
+        import uvicorn
+
+        from .api import create_app
+
+        uvicorn.run(create_app(), host="0.0.0.0", port=8080, access_log=False)
+    else:
+        asyncio.run(demo(args.scenario))
+
+
+if __name__ == "__main__":
+    main()

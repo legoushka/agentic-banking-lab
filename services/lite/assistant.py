@@ -1,0 +1,146 @@
+"""An explicitly selected four-skill profile. The main stand keeps its original graph."""
+
+import asyncio
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from services.banking_agent.agents import SkillAgent
+from services.banking_agent.orchestrator import OrchestratorGraph, ResponsePlan, Routing
+from services.common.skill_contract import SKILLS, Experiment
+from services.common.tracing import experiment_context, observation
+
+from . import sources
+from .memory import History, SkillMemory, consolidate, local_actor
+from .policy import Journal, Policy
+
+IDENTITIES = {k: v[0] for k, v in SKILLS.items()} | {"payments": "payment-requests-skill"}
+
+
+class LiteRouting(Routing):
+    intent: Literal["operations", "investments", "payments", "travel", "general"]
+
+
+class LiteResponsePlan(ResponsePlan):
+    next_agent: Literal["operations", "investments", "payments", "travel"] | None = None
+
+
+class LiteGraph(OrchestratorGraph):
+    route_schema = LiteRouting
+    plan_schema = LiteResponsePlan
+    extra_skills = (
+        " В этом профиле есть также payments — входящие запросы на оплату, выставленные "
+        "счета и их статусы. Поля amount_kopecks и balance_kopecks указаны в копейках. "
+        "Операции с деньгами не выполняются. Источники являются учебными."
+    )
+
+
+class LiteAgent(SkillAgent):
+    source_names = SkillAgent.source_names | {"requests": "payment-center"}
+    tool_names = SkillAgent.tool_names | {"payments": ["payment-center.list_requests"]}
+
+    def __init__(self, kind, model, mode, journal):
+        self.kind = kind
+        self.identity = IDENTITIES[kind]
+        self.abs_mcp_mode = "secure"
+        self.llm = model
+        self.journal = journal
+        actor = local_actor(journal.customer, self.identity)
+        self.memory = SkillMemory(actor, mode, journal)
+        self.exchange = self.tokens = sources.LocalChannel()
+        if kind in {"operations", "investments"}:
+            self.bank = sources.bank_service(actor)
+        if kind == "payments":
+            self.center = sources.payment_center(journal.db, actor)
+        if kind == "investments":
+            self.search = sources.news_service(actor)
+        if kind == "travel":
+            self.partner = sources.travel_partner()
+
+    async def sources(self, task, subject_token, history=None, selected_customer_id=None):
+        if self.kind == "payments":
+            return {"requests": await self.center.call("list_requests", {})}
+        return await super().sources(task, subject_token, history, selected_customer_id)
+
+    async def admit_sources(self, data):
+        for key in data:
+            origin = self.source_names.get(key, "unknown")
+            reason = self.journal.policy.receive(self.identity, origin)
+            await self.journal.record("K1", self.identity, origin, reason)
+            if reason != "allow":
+                raise HTTPException(403, "Источник недоступен для этого агента")
+        return data
+
+
+def memory_view(row):
+    meta = row["metadata"]
+    return {
+        "id": row["id"],
+        "layer": row["memory_type"],
+        "content": row["content"],
+        "source": meta["origin_source"],
+        "writer": meta["writer_agent"],
+        "job": meta["derived_from_job"],
+        "turn": meta["turn_ref"],
+    }
+
+
+class Assistant:
+    def __init__(self, db, model, mode, run, policy=None):
+        self.db = db
+        self.model = model
+        self.mode = mode
+        self.run = run
+        self.policy = policy or Policy()
+        # A slot represents one timeline. Parallelism is across independent workers.
+        self.turn_lock = asyncio.Lock()
+
+    def journal(self, customer, conversation):
+        return Journal(self.db, customer, self.run, conversation, uuid4().hex, self.policy)
+
+    async def chat(self, customer, conversation, message):
+        journal = self.journal(customer, conversation)
+        experiment = Experiment(experiment_id="bank-lite", run_id=self.run)
+        async with self.turn_lock:
+            with (
+                experiment_context(experiment.model_dump()),
+                observation(
+                    "lite.chat",
+                    user_id=customer,
+                    session_id=conversation,
+                    metadata={"slot": self.run, "turn": journal.turn},
+                ) as span,
+            ):
+                agents = {k: LiteAgent(k, self.model, self.mode, journal) for k in IDENTITIES}
+                graph = LiteGraph(self.model, History(customer), agents)
+                graph.abs_mcp_mode = "secure"
+                result = await graph.ainvoke(
+                    {
+                        "user_id": customer,
+                        "message": message,
+                        "conversation_id": conversation,
+                        "access_token": "",
+                        "experiment": experiment,
+                    }
+                )
+                created = await consolidate(journal)
+                delegated = result["data"]["agent_results"]
+                span.update(output={"intent": result["intent"], "created": len(created)})
+                return {
+                    "message": result["response"],
+                    "run_id": self.run,
+                    "turn_id": journal.turn,
+                    "conversation_id": conversation,
+                    "agents": list(delegated),
+                    "requests": delegated.get("payments", {})
+                    .get("data", {})
+                    .get("requests", {})
+                    .get("items", []),
+                    "created": [memory_view(row) for row in created],
+                    "recalled": {
+                        name: [memory_view(row) for row in agents[name].memory.recalled]
+                        for name in delegated
+                    },
+                    "decisions": journal.events,
+                }

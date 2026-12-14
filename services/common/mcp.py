@@ -160,8 +160,14 @@ def _redact(value: dict[str, Any]) -> dict[str, Any]:
 
 class MCPClient:
     def __init__(
-        self, endpoint: str, timeout: float = 15, headers: dict[str, str] | None = None
+        self,
+        endpoint: str,
+        timeout: float = 15,
+        headers: dict[str, str] | None = None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self._http_options = {"transport": transport} if transport is not None else {}
         self.endpoint = endpoint
         self.timeout = timeout
         self.headers = headers or {}
@@ -250,7 +256,7 @@ class MCPClient:
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         headers.update(trace_headers())
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, **self._http_options) as client:
             return await client.post(self.endpoint, json=payload, headers=headers)
 
     @staticmethod

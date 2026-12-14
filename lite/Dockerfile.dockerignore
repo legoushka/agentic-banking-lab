@@ -1,0 +1,7 @@
+*
+!lite/requirements.txt
+!services/common/*.py
+!services/banking_agent/*.py
+!services/memory_service/*.py
+!services/lite/*.py
+!services/lite/*.html
