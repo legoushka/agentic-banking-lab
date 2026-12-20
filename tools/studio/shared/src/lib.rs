@@ -444,23 +444,6 @@ impl Run {
             (_, mode) => format!("OpenAPPA · {mode}"),
         }
     }
-    // A shortcut to another recording, never a simulation of a policy change.
-    pub fn same_scenario(&self, other: &Self) -> bool {
-        !self.demo
-            && !other.demo
-            && !self.decision_check
-            && !other.decision_check
-            && !self.scenario.is_empty()
-            && self.scenario == other.scenario
-            && self.model == other.model
-            && !self.model_name.is_empty()
-            && self.model_name == other.model_name
-            && !self.embeddings.is_empty()
-            && self.embeddings == other.embeddings
-            && self.memory == other.memory
-            && self.partner == other.partner
-            && Plan::from_run(self).steps == Plan::from_run(other).steps
-    }
     pub fn differences(&self, other: &Self) -> Vec<&'static str> {
         let a = Plan::from_run(self);
         let b = Plan::from_run(other);
@@ -526,21 +509,21 @@ pub const SAMPLE: &str = include_str!("../../../memory-visualizer/sample-handoff
 mod tests {
     use super::*;
     #[test]
-    fn recording_switch_respects_embedding_and_prompt() {
+    fn comparison_respects_embedding_and_prompt() {
         let mut r = Run::parse(FIXED, false).unwrap();
         r.model_name = "fixed".into();
         let mut b = r.clone();
         b.policy = "off".into();
         b.mode = "off".into();
         assert_eq!(b.protection(), "Без защиты");
-        assert!(r.same_scenario(&b));
+        assert_eq!(r.differences(&b), ["политика памяти", "OpenAPPA"]);
         b.policy = "origin-v1".into();
         assert_eq!(b.protection(), "origin-v1");
         b.events[0].detail.push('!');
-        assert!(!r.same_scenario(&b));
+        assert!(r.differences(&b).contains(&"текст реплик"));
         b.events[0].detail.pop();
         b.embeddings = "different".into();
-        assert!(!r.same_scenario(&b));
+        assert!(r.differences(&b).contains(&"эмбеддинги"));
     }
     #[test]
     fn copied_scenario_uses_boundaries_instead_of_local_ids() {
@@ -549,10 +532,9 @@ mod tests {
         let mut b = a.clone();
         let second = b.turns[1].start;
         b.events[second].dialog = "another-session".into();
-        assert!(a.same_scenario(&b));
         assert!(a.differences(&b).is_empty());
         b.events[second].dialog = b.events[0].dialog.clone();
-        assert!(!a.same_scenario(&b));
+        assert_eq!(a.differences(&b), ["границы диалогов"]);
         b.mode = "skip".into();
         b.events[second].detail.push('!');
         assert_eq!(

@@ -6,7 +6,6 @@ use studio_model::{Event, Run};
 use wasm_bindgen::prelude::*;
 
 mod experiment;
-mod flow;
 mod inspect;
 use inspect::Panel;
 struct State {
@@ -180,6 +179,7 @@ glyph!(NEXT, "M10 5L17 12L10 19");
 glyph!(CHECK, "M4 12L10 18L20 6");
 glyph!(ARROW, "M3 12H21M15 6L21 12L15 18");
 glyph!(BLOCK, "M3 12H21M20 5V19");
+mod flow;
 mod history;
 mod scenario;
 mod turn;
@@ -336,46 +336,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
             680.,
             p.ink,
         ));
-    let mut variants = vec![];
-    if w >= 1200. && !s.list {
-        for (i, run) in s.runs.iter().enumerate() {
-            if r.same_scenario(run)
-                && (run.policy == "origin-v1" || (run.policy == "off" && run.mode == "off"))
-            {
-                let name = run.protection();
-                if let Some((j, _)) = variants.iter_mut().find(|(_, label)| *label == name) {
-                    if i == s.run {
-                        *j = i;
-                    }
-                } else {
-                    variants.push((i, name));
-                }
-            }
-        }
-    }
-    let switch = (2..=3).contains(&variants.len()) && variants.iter().any(|(i, _)| *i == s.run);
-    if switch {
-        let mut modes = row().gap(2.).padding(3.).radius(9.).fill(p.side);
-        for (i, name) in variants {
-            let active = i == s.run;
-            let mut item = keybutton(format!("variant{i}"), &name, p).h(29.).px(9.);
-            if active {
-                item = item.fill(p.bg).shadow(1., 2., p.ink.alpha(0.08));
-            }
-            modes = modes.child(
-                item.child(txt(name, 13., 600., if active { p.accent } else { p.sub }))
-                    .on_press(move |s: &mut State| {
-                        if s.run != i {
-                            s.load(i)
-                        }
-                    }),
-            );
-        }
-        if w >= 1310. {
-            bar = bar.child(small("Записи", p));
-        }
-        bar = bar.child(modes);
-    } else if w > 1220. {
+    if w > 1220. {
         bar = bar
             .child(small("/     Память агентов", p))
             .child(small("/", p))
@@ -404,7 +365,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 }),
         )
     }
-    if w > 1060. && !switch && !s.list {
+    if w > 1060. && !s.list {
         bar = bar.child(tag(
             if r.decision_check {
                 "Тест API"

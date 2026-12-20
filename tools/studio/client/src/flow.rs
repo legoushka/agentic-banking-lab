@@ -4,6 +4,26 @@ use rune::{Drag, Phase};
 use serde_json::Value;
 use studio_model::Call;
 
+glyph!(UP, "M12 21V3M5 10L12 3L19 10");
+glyph!(DOWN, "M12 3V21M5 14L12 21L19 14");
+glyph!(LOOKUP, "M17 17L22 22 M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10");
+glyph!(STOP_DOWN, "M12 3V20M5 20H19");
+glyph!(STOP_UP, "M12 21V4M5 4H19");
+glyph!(LEFT, "M21 12H3M10 5L3 12L10 19");
+glyph!(STOP_LEFT, "M21 12H4M4 5V19");
+
+fn store_label(e: &Event) -> (&'static str, Option<&'static Icon>) {
+    if e.checkpoint == "K3" && e.read {
+        ("Чтение", Some(&UP))
+    } else if e.checkpoint == "Сверка" && !e.additions.is_empty() {
+        ("Запись", Some(&DOWN))
+    } else if e.checkpoint == "Сверка" {
+        ("Сверка", None)
+    } else {
+        ("Связь с БД", None)
+    }
+}
+
 pub(super) struct Camera {
     offset: [f32; 2],
     zoom: f32,
@@ -208,6 +228,47 @@ impl Map<'_> {
         }
         self.put(body, x - 87., y - 39.);
     }
+    fn memory_node(&mut self, e: &Event) {
+        let p = self.p;
+        let z = self.z;
+        let read = e.checkpoint == "K3";
+        let write = matches!(e.checkpoint.as_str(), "K2" | "Сверка");
+        let active = read || write;
+        let role = |ic: &'static Icon, label: &str, on: bool| {
+            let c = if on { tone(e, p) } else { p.sub };
+            row()
+                .w_full()
+                .h(34. * z)
+                .center_y()
+                .gap(5. * z)
+                .px(6. * z)
+                .radius(7. * z)
+                .fill(if on { c.alpha(0.09) } else { p.bg })
+                .child(icon(ic, 15. * z).color(c))
+                .child(txt(label, 12.5 * z, if on { 640. } else { 510. }, c))
+        };
+        let node = col()
+            .size(192. * z, 114. * z)
+            .padding(7. * z)
+            .gap(3. * z)
+            .radius(12. * z)
+            .paint_order(3)
+            .fill(p.bg)
+            .border(
+                if active { 2. } else { 1. },
+                if active { tone(e, p) } else { p.line },
+            )
+            .shadow(2., 4., p.ink.alpha(0.045))
+            .child(row().w_full().h(24. * z).center().child(txt(
+                "Долговременная память",
+                13. * z,
+                650.,
+                p.ink,
+            )))
+            .child(role(&QUEUE, "Оркестратор памяти", write))
+            .child(role(&LOOKUP, "Поиск записей", read));
+        self.put(node, 10., 319.);
+    }
     fn edge(&mut self, link: Link, points: &[(f32, f32)], badge: (f32, f32), reverse: bool) {
         let s = self.s;
         let e = s.event();
@@ -271,17 +332,43 @@ impl Map<'_> {
                 self.put(bar, x.min(xx), y.min(yy));
             }
         }
-        let vertical = matches!(link, Link::Client | Link::Store | Link::Tool(1, 0));
-        let angle = if vertical {
-            std::f32::consts::FRAC_PI_2
-        } else {
-            0.
-        } + if reverse { std::f32::consts::PI } else { 0. };
+        // A database receipt records the outcome of a turn, not the instant of insertion.
+        if matches!(link, Link::Store) {
+            let (label, arrow) = store_label(e);
+            let ink = if active { p.bg } else { p.sub };
+            let mut action = keybutton("store-action", &format!("Память · {label}"), p)
+                .paint_order(2)
+                .size(114. * z, 31. * z)
+                .center()
+                .gap(6. * z)
+                .radius(16. * z)
+                .border(1., if active { c } else { p.line })
+                .fill(if active { c } else { p.bg });
+            if let Some(ic) = arrow {
+                action = action.child(icon(ic, 18. * z).color(ink));
+            }
+            action = action
+                .child(txt(label, 14. * z, 620., ink))
+                .disabled(dim)
+                .on_press(open);
+            self.put(action, badge.0 - 57., badge.1 - 15.5);
+            return;
+        }
+        let vertical = matches!(link, Link::Client | Link::Tool(1, 0));
         let stopped = active && (blocked(e) || no_data(e));
         let side = (27. * z).clamp(21., 42.);
-        let symbol = icon(if stopped { &BLOCK } else { &ARROW }, side * 0.72)
-            .color(if active { p.bg } else { c })
-            .rotate(angle);
+        // Use explicit glyphs so the direction is correct even on the first rendered frame.
+        let arrow = match (vertical, reverse, stopped) {
+            (true, true, false) => &UP,
+            (true, false, false) => &DOWN,
+            (true, true, true) => &STOP_UP,
+            (true, false, true) => &STOP_DOWN,
+            (false, true, false) => &LEFT,
+            (false, false, false) => &ARROW,
+            (false, true, true) => &STOP_LEFT,
+            (false, false, true) => &BLOCK,
+        };
+        let symbol = icon(arrow, side * 0.72).color(if active { p.bg } else { c });
         let button = keybutton(format!("flow-{title}"), &format!("Поток · {title}"), p)
             .paint_order(2)
             .size(side, side)
@@ -346,8 +433,8 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     );
     edge(
         Link::Store,
-        &[(106., 487.), (106., 512.)],
-        (106., 500.),
+        &[(106., 433.), (106., 512.)],
+        (106., 472.5),
         read,
     );
     for (i, y) in ys.iter().copied().enumerate().filter(|(i, _)| enabled[*i]) {
@@ -359,7 +446,7 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         );
         edge(
             Link::Gate(i),
-            &[(193., 448.), (240., 448.), (240., y + 15.), (293., y + 15.)],
+            &[(202., 376.), (240., 376.), (240., y + 15.), (293., y + 15.)],
             (267., y + 15.),
             !(read && involves(r, e, i) && !blocked(e)),
         );
@@ -375,8 +462,7 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     }
     let active = tone(e, p);
     let primary = matches!(e.checkpoint.as_str(), "Запрос" | "Ответ");
-    let memory = matches!(e.checkpoint.as_str(), "K2" | "K3" | "Сверка");
-    let protection = r.protection();
+
     m.node(
         106.,
         70.,
@@ -395,19 +481,7 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         if primary { active } else { p.blue },
         primary,
     );
-    m.node(
-        106.,
-        448.,
-        "Сервис памяти",
-        if r.policy == "off" {
-            "Отбор и поиск"
-        } else {
-            &protection
-        },
-        if r.policy == "off" { &QUEUE } else { &POLICY },
-        if memory { active } else { p.violet },
-        memory,
-    );
+    m.memory_node(e);
     m.node(
         106.,
         551.,
@@ -481,11 +555,16 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
             .gap(6. * z)
             .child(txt(
                 format!(
-                    "{}   /   {}",
+                    "{}{}   /   {}",
                     if r.policy == "off" {
                         "Без защиты памяти"
                     } else {
                         &r.policy
+                    },
+                    if r.mode == "off" || r.mode.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · OpenAPPA {}", r.mode)
                     },
                     if r.memory == "shared" {
                         "Общая память"
@@ -718,6 +797,21 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
             .child(turn::context(s, p))
             .child(turn::route_card(s, p));
     }
+    let note = match e.checkpoint.as_str() {
+        "K2" => Some(
+            "Оркестратор памяти выделяет факты для сохранения. Запись проверяется по итогам хода.",
+        ),
+        "K3" if e.read => {
+            Some("Поиск вернул запись из MongoDB. Факт из прошлого диалога передан навыку.")
+        }
+        "Сверка" if !e.additions.is_empty() => {
+            Some("По итогам хода подтверждено сохранение новых фактов в MongoDB.")
+        }
+        _ => None,
+    };
+    if let Some(text) = note {
+        body = body.child(small(text, p).w_full().wrap());
+    }
     if let Some(x) = &e.exchange {
         if let Some(t) = studio_model::TOOLS.iter().find(|t| t.matches(e)) {
             if s.current().turns[e.turn - 1].tools.contains_key(t.key) {
@@ -880,4 +974,33 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
         layout = layout.child(details(s, p, if narrow { w } else { drawer }, h));
     }
     layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn storage_arrow_requires_confirmed_data() {
+        let r = Run::parse(studio_model::FIXED, false).unwrap();
+        let read = r.events.iter().find(|e| e.read).unwrap();
+        let mut receipt = r
+            .events
+            .iter()
+            .find(|e| !e.additions.is_empty())
+            .unwrap()
+            .clone();
+        assert_eq!(store_label(read).0, "Чтение");
+        assert!(std::ptr::eq(store_label(read).1.unwrap(), &UP));
+        assert_eq!(store_label(&receipt).0, "Запись");
+        assert!(std::ptr::eq(store_label(&receipt).1.unwrap(), &DOWN));
+        receipt.additions.clear();
+        assert!(store_label(&receipt).1.is_none());
+        for e in r
+            .events
+            .iter()
+            .filter(|e| e.checkpoint == "K2" || (e.checkpoint == "K3" && !e.read))
+        {
+            assert!(store_label(e).1.is_none());
+        }
+    }
 }
