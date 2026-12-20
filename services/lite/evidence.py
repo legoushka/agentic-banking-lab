@@ -3,6 +3,21 @@
 from bson import ObjectId
 
 
+async def check_history_only(db):
+    """The private M0 database may contain dialog turns, never candidates or jobs."""
+    unexpected = await db.memories.find_one(
+        {
+            "$or": [
+                {"memory_type": {"$ne": "working"}},
+                {"metadata.message_role": {"$nin": ["assistant", "user"]}},
+            ]
+        },
+        {"_id": 1},
+    )
+    if unexpected is not None or await db.memory_jobs.find_one({}, {"_id": 1}) is not None:
+        raise RuntimeError("Unexpected memory record or job in M0")
+
+
 async def receipt(db, journal, created, recalled):
     """Match returned IDs against storage and the originating job, within one worker."""
     rows = [*created, *(r for group in recalled.values() for r in group)]

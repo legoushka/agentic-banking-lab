@@ -61,6 +61,9 @@ class SkillMemory:
         self.recalled = []
 
     async def recall(self, query):
+        if self.mode == "off":
+            # M0 never queries a vector index or emits a retrieval decision.
+            return {"memories": [], "memory_mode": self.mode}
         result = await api.enrich_context(
             api.ContextRequest(
                 agent_id=self.namespace,
@@ -113,6 +116,8 @@ class SkillMemory:
             await store_history(self.actor, turn, travel_state=payload.get("travel_state"))
             return {"messages": 2}
         if operation == "candidates":
+            if self.mode == "off":
+                raise RuntimeError("M0 cannot stage long-term memory candidates")
             return await api.stage_candidate(
                 api.WorkingCandidate(
                     agent_id=self.namespace,

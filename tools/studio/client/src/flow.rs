@@ -431,12 +431,14 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         (106., 144.),
         answer,
     );
-    edge(
-        Link::Store,
-        &[(106., 433.), (106., 512.)],
-        (106., 472.5),
-        read,
-    );
+    if r.memory != "off" {
+        edge(
+            Link::Store,
+            &[(106., 433.), (106., 512.)],
+            (106., 472.5),
+            read,
+        );
+    }
     for (i, y) in ys.iter().copied().enumerate().filter(|(i, _)| enabled[*i]) {
         edge(
             Link::Delegate(i),
@@ -444,12 +446,14 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
             (267., y - 15.),
             answer,
         );
-        edge(
-            Link::Gate(i),
-            &[(202., 376.), (240., 376.), (240., y + 15.), (293., y + 15.)],
-            (267., y + 15.),
-            !(read && involves(r, e, i) && !blocked(e)),
-        );
+        if r.memory != "off" {
+            edge(
+                Link::Gate(i),
+                &[(202., 376.), (240., 376.), (240., y + 15.), (293., y + 15.)],
+                (267., y + 15.),
+                !(read && involves(r, e, i) && !blocked(e)),
+            );
+        }
         edge(Link::Tool(i, i), &[(467., y), (567., y)], (522., y), true);
     }
     if enabled[1] {
@@ -467,7 +471,15 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         106.,
         70.,
         "Клиент",
-        &format!("Диалог {}", e.turn),
+        &format!(
+            "Диалог {}",
+            r.turns
+                .iter()
+                .take(e.turn)
+                .map(|t| &r.events[t.start].dialog)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        ),
         &CLIENT,
         if primary { active } else { p.blue },
         primary,
@@ -481,20 +493,24 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         if primary { active } else { p.blue },
         primary,
     );
-    m.memory_node(e);
-    m.node(
-        106.,
-        551.,
-        "MongoDB",
-        &format!("Подтверждено · {}", r.saved(s.at)),
-        &DB,
-        if !e.additions.is_empty() {
-            p.green
-        } else {
-            p.violet
-        },
-        Link::Store.contains(r, e),
-    );
+    if r.memory == "off" {
+        m.node(106., 376., "Память · M0", "Выключена", &DB, p.sub, false);
+    } else {
+        m.memory_node(e);
+        m.node(
+            106.,
+            551.,
+            "MongoDB",
+            &format!("Подтверждено · {}", r.saved(s.at)),
+            &DB,
+            if !e.additions.is_empty() {
+                p.green
+            } else {
+                p.violet
+            },
+            Link::Store.contains(r, e),
+        );
+    }
     for (i, y) in ys.iter().copied().enumerate() {
         if enabled[i] {
             let on = involves(r, e, i) && e.checkpoint != "Сверка";
@@ -554,24 +570,20 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
             .w(423. * z)
             .gap(6. * z)
             .child(txt(
-                format!(
-                    "{}{}   /   {}",
-                    if r.policy == "off" {
-                        "Без защиты памяти"
+                if r.memory == "off" {
+                    "M0 · Только история текущего диалога".to_owned()
+                } else {
+                    if r.mode.is_empty() || r.mode == "off" {
+                        format!("{}   /   {}", r.protection(), r.memory_label())
                     } else {
-                        &r.policy
-                    },
-                    if r.mode == "off" || r.mode.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · OpenAPPA {}", r.mode)
-                    },
-                    if r.memory == "shared" {
-                        "Общая память"
-                    } else {
-                        "Раздельная память"
+                        format!(
+                            "{} · {}   /   {}",
+                            r.policy,
+                            r.protection(),
+                            r.memory_label()
+                        )
                     }
-                ),
+                },
                 14. * z,
                 600.,
                 p.sub,

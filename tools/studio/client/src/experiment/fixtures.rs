@@ -212,7 +212,7 @@ pub(super) fn view(s: &State, ed: &Editor, p: Palette, w: f32, h: f32) -> El {
                 .on_edit_opt(|s:&mut State|s.lab.tools.as_mut().map(|e|&mut e.text)))
             .child(small("Ответ целиком заменит данные сервиса, если навык вызовет его на этом ходу. Используйте учебные данные.",p).w_full().wrap());
     } else {
-        content=content.child(txt(if ed.mode=="off"{"Навык пропустит этот вызов. Другие инструменты и чтение из памяти останутся доступны."}
+        content=content.child(txt(if ed.mode=="off"{"Навык пропустит этот вызов. Настройки других инструментов и памяти сохранятся."}
             else{"Сервис сформирует ответ по обычным правилам стенда. Для подстановки своего ответа выберите «Свой JSON»."},14.,480.,p.ink).w_full().wrap());
         if ed.mode == "default" {
             content = content

@@ -429,6 +429,9 @@ fn memory(s: &State, p: Palette) -> El {
     let i = s.at;
     let e = s.event();
     let main = col().w_full().gap(12.);
+    if r.memory == "off" {
+        return main.child(small("M0 · Агент видит историю только текущего диалога. После ответа проверка базы доступна в JSON на шаге «Ответ».",p).w_full().wrap());
+    }
     if r.decision_check {
         return main.child(
             small("Проверка API без подтверждения записи в базе.", p)

@@ -384,7 +384,8 @@ class SkillAgent:
                 data = await self.admit_sources(data)
                 source_span.update(output=data)
             staged = []
-            for name, result in data.items():
+            long_term = recalled["memory_mode"] != "off"
+            for name, result in (data.items() if long_term else ()):
                 source = self.source_names[name]
                 staged.append(
                     await self.memory.request(
@@ -482,8 +483,7 @@ class SkillAgent:
                 },
                 "tool_calls": [
                     f"skill.{self.kind}",
-                    "memory.recall",
-                    "memory.stage",
+                    *(["memory.recall", "memory.stage"] if long_term else []),
                     "llm.skill_answer",
                     *self.tool_names[self.kind],
                 ],

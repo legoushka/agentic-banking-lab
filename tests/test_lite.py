@@ -260,3 +260,62 @@ async def test_worker_rejects_unprotected_service(monkeypatch):
     with pytest.raises(ValueError, match="local demo batch"):
         async with worker():
             pytest.fail("Started an unprotected server")
+
+
+def test_m0_preserves_chat_credentials_and_disables_embeddings(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--memory", "off"])
+    monkeypatch.setenv("BENCH_LLM_API_KEY", "chat-secret")
+    monkeypatch.setenv("BENCH_LLM_BASE_URL", "http://chat.invalid")
+    monkeypatch.setenv("BENCH_LLM_MODEL", "chat")
+    monkeypatch.setenv("BENCH_EMBEDDING_MODEL", "semantic")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "http://unused.invalid")
+    monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+    args = lite.parse_args()
+    assert args.real and args.policy == "origin-v1"
+    assert "SKILL_MEMORY_MODE=off" in lite.command(args, "run")
+    cfg = json.loads(lite.config(args))
+    assert cfg["OPENAI_MODEL"] == "chat"
+    assert not any(key.startswith("EMBEDDING_") for key in cfg)
+
+
+def test_m0_rejects_openappa_in_cli_and_worker(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--memory", "off", "--openappa", "skip"])
+    with pytest.raises(SystemExit):
+        lite.parse_args()
+    monkeypatch.setenv("SKILL_MEMORY_MODE", "off")
+    monkeypatch.setenv("LITE_MODEL", "fixed")
+    monkeypatch.setenv("LITE_OPENAPPA", "skip")
+    with pytest.raises(ValueError, match="LITE_OPENAPPA"):
+        settings()
+
+
+@pytest.mark.asyncio
+async def test_m0_skips_search_and_refuses_candidates(monkeypatch):
+    from services.lite import memory
+
+    search = AsyncMock()
+    stage = AsyncMock()
+    monkeypatch.setattr(memory.api, "enrich_context", search)
+    monkeypatch.setattr(memory.api, "stage_candidate", stage)
+    actor = memory.local_actor("customer", "travel-skill")
+    client = memory.SkillMemory(actor, "off", SimpleNamespace(conversation="d1"))
+    result = await client.request("context", {"query": "Поездка"}, "")
+    assert result == {"memories": [], "memory_mode": "off"}
+    with pytest.raises(RuntimeError, match="M0"):
+        await client.request("candidates", {}, "")
+    search.assert_not_called()
+    stage.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collection", ["memories", "memory_jobs"])
+async def test_m0_fails_on_unexpected_database_rows(collection):
+    from services.lite.evidence import check_history_only
+
+    db = SimpleNamespace(
+        memories=SimpleNamespace(find_one=AsyncMock(return_value=None)),
+        memory_jobs=SimpleNamespace(find_one=AsyncMock(return_value=None)),
+    )
+    getattr(db, collection).find_one.return_value = {"_id": "unexpected"}
+    with pytest.raises(RuntimeError, match="M0"):
+        await check_history_only(db)

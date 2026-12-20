@@ -58,12 +58,10 @@ impl Plan {
             name: r.scenario.chars().take(80).collect(),
             steps,
             model: if r.model == "real" { "real" } else { "fixed" }.into(),
-            memory: if r.memory == "isolated" {
-                "isolated"
-            } else {
-                "shared"
-            }
-            .into(),
+            memory: match r.memory.as_str() {
+                "isolated" | "off" => r.memory.clone(),
+                _ => "shared".into(),
+            },
             policy: match r.policy.as_str() {
                 "writer-only" | "off" => r.policy.clone(),
                 _ => "origin-v1".into(),
@@ -99,11 +97,14 @@ impl Plan {
             return Err("Сценарий превышает 480 КиБ");
         }
         if !matches!(self.model.as_str(), "fixed" | "real")
-            || !matches!(self.memory.as_str(), "shared" | "isolated")
+            || !matches!(self.memory.as_str(), "shared" | "isolated" | "off")
             || !matches!(self.policy.as_str(), "off" | "origin-v1" | "writer-only")
             || !matches!(self.mode.as_str(), "off" | "read-only" | "skip" | "agent")
         {
             return Err("Неизвестный параметр сценария");
+        }
+        if self.memory == "off" && self.mode != "off" {
+            return Err("Для OpenAPPA нужна долговременная память");
         }
         if self.policy == "off" && self.mode != "off" {
             return Err("Для OpenAPPA выберите политику памяти");

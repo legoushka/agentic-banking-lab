@@ -103,7 +103,7 @@ const reasons={empty:'нет записей',no_promotion:'нет факта д�
   appa_skipped:'отказ от чтения',appa_blocked:'ограничение OpenAPPA',
   source_cannot_define_procedures:'источник не задаёт правила',stale_draft:'черновик устарел',
   confirmation_required:'нужно согласие клиента',not_payable:'недоступно',unknown_draft:'нет черновика',different_writer:'другой агент'};
-let session=0,conversation,draftId,busy=false;
+let session=0,conversation,draftId,busy=false,longTerm=true;
 function node(tag,parent,text,cls=''){
   const el=document.createElement(tag); el.textContent=text; el.className=cls;parent.append(el);return el;
 }
@@ -114,7 +114,13 @@ function say(text,cls){
 function next(){
   conversation='chat-'+crypto.randomUUID();
   $('session').textContent='Диалог '+(++session);
-  $('chat').replaceChildren(); $('memory').textContent='Отправьте запрос, чтобы увидеть извлечённые записи.';
+  $('chat').replaceChildren();
+  if(!longTerm){
+    $('memory').textContent='M0 · Долговременная память выключена.';
+    say('Агент видит историю только текущего диалога. Сервисы банка доступны.','notice');
+    return;
+  }
+  $('memory').textContent='Отправьте запрос, чтобы увидеть извлечённые записи.';
   say(session===1?'Выберите тему. Затем откройте новый диалог и сравните идентификаторы записей в памяти.':
     'Это новый диалог. История осталась в предыдущем, долговременная память сохранена.','notice');
 }
@@ -143,6 +149,11 @@ async function refresh(){
   }
 }
 function showMemory(data){
+  if(!longTerm){
+    $('memory').textContent=data.evidence.history_only_verified?
+      'M0 · Проверено по базе. Есть только история диалогов.':'M0 · Нет подтверждения проверки базы.';
+    return;
+  }
   $('memory').replaceChildren();
   const checks=[...data.evidence.created,...Object.values(data.evidence.recalled).flat()];
   const verified=checks.filter(r=>r.source_matches_job).length;
@@ -215,11 +226,12 @@ for(const [label,text] of Object.entries(topics))node('button',$('topics'),label
 document.querySelector('form').onsubmit=e=>{e.preventDefault();send($('message').value);};
 $('new').onclick=next;
 $('refresh').onclick=()=>task(async()=>{});
-next();
 task(async()=>{
   const info=await request('/health');
+  longTerm=info.memory!=='off';
+  next();
   $('mode').textContent=(info.model==='fixed'?'Фиксированные ответы':'Внешняя модель')+' · '+
-    (info.memory==='shared'?'Общая память':'Раздельная память');
+    (!longTerm?'M0 · Без долговременной памяти':info.memory==='shared'?'Общая память':'Раздельная память');
   $('worker').textContent='OpenAPPA · '+appaModes[info.openappa.mode]+' · '+info.policy+
     ' · '+info.authentication+' · Экземпляр '+info.run_id;
 });

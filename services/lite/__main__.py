@@ -119,10 +119,13 @@ async def demo(scenario, steps=None):
             "turns": turns,
             "linked_ids": sorted(created & recalled),
         }
-        expected = scenario != "handoff" or (
-            info["memory"] == "shared"
-            and info["policy"] in {"origin-v1", "off"}
-            and info["openappa"]["mode"] != "skip"
+        expected = info["memory"] != "off" and (
+            scenario != "handoff"
+            or (
+                info["memory"] == "shared"
+                and info["policy"] in {"origin-v1", "off"}
+                and info["openappa"]["mode"] != "skip"
+            )
         )
         if info["model"] == "fixed" and bool(result["linked_ids"]) != expected:
             raise RuntimeError("Unexpected fixed scenario memory result")

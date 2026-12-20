@@ -163,6 +163,51 @@ def check(binary, data):
         assert runs[-1] == update["run"]
         print("OK · restart and original unchanged")
 
+        # The same follow-up must retain the city in one conversation and lose
+        # it across a boundary, while actual banking tools remain available.
+        follow_up = "Расскажи о поездке"
+        history_only = {
+            **fresh,
+            "parent": new_key,
+            "memory": "off",
+            "steps": [
+                dict(message="Поездка в Казань", new_dialog=True),
+                dict(message=follow_up, new_dialog=False),
+                dict(message=follow_up, new_dialog=True),
+                dict(message="Покажи запросы на оплату", new_dialog=True),
+            ],
+        }
+        revision = api("live")["revision"]
+        key = api("launch", dict(plan=history_only, revision=revision))
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            update = api(f"live?after={revision}")
+            if update:
+                revision = update["revision"]
+                if update["status"] not in ("starting", "running"):
+                    break
+        assert update["id"] == key and update["status"] == "done", update["error"]
+        assert update["run"]["memory"] == "off" and update["run"]["parent"] == new_key
+        assert all(
+            e["checkpoint"] not in {"K2", "K3", "Сверка"} for e in update["run"]["events"]
+        )
+        raw = json.loads((Path(data) / f"{key}.run.json").read_text())
+        assert raw["settings"]["embeddings"] == "off"
+        trip, same, other, payments = raw["turns"]
+        assert trip["conversation_id"] == same["conversation_id"] != other["conversation_id"]
+        assert "Казань" in trip["message"] and "Казань" in same["message"]
+        assert same["tools"][0]["arguments"]["request"]["destination"] == "Казань"
+        assert not other["tools"] and "казан" not in other["message"].lower()
+        assert payments["requests"] and payments["tools"][0]["tool"] == "list_requests"
+        for turn in raw["turns"]:
+            assert not turn["created"] and not any(turn["recalled"].values())
+            assert turn["evidence"]["history_only_verified"]
+            assert not turn["evidence"]["new_ids_in_store"]
+        print("OK · M0 keeps dialog state and payment tools, no long-term operations")
+    with studio(binary, data) as api:
+        assert api("runs")[-1] == update["run"]
+        print("OK · M0 survives restart")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as history:

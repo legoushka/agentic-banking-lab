@@ -13,7 +13,7 @@ from services.common.skill_contract import SKILLS, Experiment
 from services.common.tracing import experiment_context, observation
 
 from . import fixtures, sources
-from .evidence import receipt
+from .evidence import check_history_only, receipt
 from .flows import SkillTrace
 from .memory import History, SkillMemory, consolidate, local_actor
 from .policy import Journal, Policy
@@ -158,7 +158,7 @@ class Assistant:
                         "experiment": experiment,
                     }
                 )
-                created = await consolidate(journal)
+                created = [] if self.mode == "off" else await consolidate(journal)
                 delegated = result["data"]["agent_results"]
                 written = [memory_view(row) for row in created]
                 recalled = {
@@ -166,6 +166,13 @@ class Assistant:
                     for name in delegated
                 }
                 evidence = await receipt(self.db, journal, written, recalled)
+                if self.mode == "off":
+                    await check_history_only(self.db)
+                    if any(recalled.values()) or any(
+                        e["checkpoint"] in {"K2", "K3"} for e in journal.events
+                    ):
+                        raise RuntimeError("Unexpected long-term memory operation in M0")
+                    evidence["history_only_verified"] = True
                 span.update(output={"intent": result["intent"], "created": len(created)})
                 return {
                     "user_message": message,

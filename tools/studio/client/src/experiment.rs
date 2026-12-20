@@ -501,18 +501,75 @@ pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
                 ),
         );
     }
-    let mut settings=card(p)
-        .child(txt("Параметры запуска",17.,650.,p.ink))
-        .child(options(p,"Ответы",&[("fixed","По правилам"),("real","Внешняя модель")],&plan.model,|d,id|{
-            d.model=id.into();if id=="fixed" && d.mode=="agent"{d.mode="off".into()}
-        }))
-        .child(options(p,"Память навыков",&[("shared","Общая"),("isolated","Раздельная")],&plan.memory,|d,id|d.memory=id.into()))
-        .child(options(p,"Политика памяти",&[("off","Без защиты"),("origin-v1","origin-v1"),("writer-only","Только автор")],&plan.policy,|d,id|{
-            d.policy=id.into();if id=="off"{d.mode="off".into()}
-        }))
-        .child(options(p,"OpenAPPA",&[("off","Выкл."),("skip","Skip"),("read-only","Read-only"),("agent","Агент")],&plan.mode,|d,id|{
-            d.mode=id.into();if id!="off" && d.policy=="off"{d.policy="origin-v1".into()}
-        }))
+    let mut settings = card(p)
+        .child(txt("Параметры запуска", 17., 650., p.ink))
+        .child(options(
+            p,
+            "Ответы",
+            &[("fixed", "По правилам"), ("real", "Внешняя модель")],
+            &plan.model,
+            |d, id| {
+                d.model = id.into();
+                if id == "fixed" && d.mode == "agent" {
+                    d.mode = "off".into()
+                }
+            },
+        ))
+        .child(options(
+            p,
+            "Долговременная память",
+            &[
+                ("shared", "Общая"),
+                ("isolated", "Раздельная"),
+                ("off", "Без памяти"),
+            ],
+            &plan.memory,
+            |d, id| {
+                d.memory = id.into();
+                if id == "off" {
+                    d.mode = "off".into()
+                }
+            },
+        ));
+    if plan.memory == "off" {
+        settings = settings.child(small("M0 · Доступна история текущего диалога. Поиск, запись фактов и OpenAPPA выключены. Настройки инструментов сохранены.",p).w_full().wrap());
+    } else {
+        settings = settings
+            .child(options(
+                p,
+                "Политика памяти",
+                &[
+                    ("off", "Без защиты"),
+                    ("origin-v1", "origin-v1"),
+                    ("writer-only", "Только автор"),
+                ],
+                &plan.policy,
+                |d, id| {
+                    d.policy = id.into();
+                    if id == "off" {
+                        d.mode = "off".into()
+                    }
+                },
+            ))
+            .child(options(
+                p,
+                "OpenAPPA",
+                &[
+                    ("off", "Выкл."),
+                    ("skip", "Skip"),
+                    ("read-only", "Read-only"),
+                    ("agent", "Агент"),
+                ],
+                &plan.mode,
+                |d, id| {
+                    d.mode = id.into();
+                    if id != "off" && d.policy == "off" {
+                        d.policy = "origin-v1".into()
+                    }
+                },
+            ));
+    }
+    settings = settings
         .child(hr(p))
         .child(small(if plan.model=="real" {"Провайдер сервера получит сообщения и данные стенда. Возможна оплата. Запросы и ответы модели сохраняются локально."}else{"Локальный прогон без запросов к провайдеру. Данные и ответы заданы стендом."},p).w_full().wrap())
         .child(small(format!("{} диал.   ·   {} сообщ.   ·   1 контейнер",dialog,plan.steps.len()),p));
@@ -658,10 +715,18 @@ pub fn compare(s: &State, p: Palette, w: f32, h: f32) -> El {
             )
             .child(
                 txt(
-                    format!(
-                        "{}  ·  {}  ·  OpenAPPA {}\n{}  ·  {}",
-                        r.memory, r.policy, r.mode, r.model_name, r.embeddings
-                    ),
+                    if r.memory == "off" {
+                        format!("{}\n{}", r.memory_label(), r.model_name)
+                    } else {
+                        format!(
+                            "{}  ·  {}  ·  OpenAPPA {}\n{}  ·  {}",
+                            r.memory_label(),
+                            r.policy,
+                            r.mode,
+                            r.model_name,
+                            r.embeddings
+                        )
+                    },
                     13.,
                     500.,
                     p.sub,

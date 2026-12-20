@@ -60,8 +60,10 @@ def settings():
     mode = os.getenv("LITE_MODEL", "real")
     memory_mode = os.getenv("SKILL_MEMORY_MODE", "shared")
     auth = os.getenv("LITE_AUTH", "demo")
-    if mode not in {"fixed", "real"} or memory_mode not in {"shared", "isolated"}:
+    if mode not in {"fixed", "real"} or memory_mode not in {"shared", "isolated", "off"}:
         raise ValueError("Check LITE_MODEL and SKILL_MEMORY_MODE")
+    if memory_mode == "off" and os.getenv("LITE_OPENAPPA", "off") != "off":
+        raise ValueError("SKILL_MEMORY_MODE=off requires LITE_OPENAPPA=off")
     if auth not in {"demo", "keycloak"}:
         raise ValueError("LITE_AUTH must be demo or keycloak")
     if auth == "keycloak":
@@ -91,11 +93,14 @@ async def worker(*, batch: bool = False):
     if strategy == "agent" and mode != "real":
         raise ValueError("OpenAPPA agent mode requires the configured model")
     appa = None
-    embeddings = EmbeddingClient("banking-lite") if mode == "real" else LocalEmbeddings()
+    embeddings = None
+    if memory_mode != "off":
+        embeddings = EmbeddingClient("banking-lite") if mode == "real" else LocalEmbeddings()
     with private_mongo():
         try:
             await memory.store.connect()
-            await migration.store.connect()
+            if memory_mode != "off":
+                await migration.store.connect()
             memory.embeddings = migration.embeddings = embeddings
             model = LLMClient("banking-lite") if mode == "real" else FixedModel()
             migration.llm = model
@@ -115,7 +120,7 @@ async def worker(*, batch: bool = False):
                     "explain_routing": explain,
                     "travel_partner": TRAVEL_PROVIDER,
                     "authentication": auth,
-                    "embeddings": embeddings.model,
+                    "embeddings": embeddings.model if embeddings is not None else "off",
                     "policy": assistant.policy.name,
                     "openappa": appa.info if appa else {"mode": "off"},
                     "settlement": False,
@@ -125,7 +130,8 @@ async def worker(*, batch: bool = False):
             if appa is not None:
                 appa.close()
             await memory.store.close()
-            await migration.store.close()
+            if memory_mode != "off":
+                await migration.store.close()
             if isinstance(embeddings, EmbeddingClient):
                 await embeddings.client.close()
             if isinstance(migration.llm, LLMClient):

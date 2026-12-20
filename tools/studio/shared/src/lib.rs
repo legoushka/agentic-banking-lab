@@ -163,6 +163,12 @@ impl Run {
         let v: Value = serde_json::from_str(raw).map_err(|_| "Неверный JSON")?;
         let settings = &v["settings"];
         let decision_check = settings["scope"] == "decision_check";
+        let history_only = settings["memory"] == "off";
+        if history_only
+            && (settings["openappa"]["mode"] != "off" || settings["embeddings"] != "off")
+        {
+            return Err("M0 несовместим с OpenAPPA и эмбеддингами");
+        }
         let mut partial = false;
         let mut events = vec![];
         let mut turns = vec![];
@@ -206,6 +212,19 @@ impl Run {
             let decisions = t["decisions"]
                 .as_array()
                 .ok_or("Отсутствуют решения Lite")?;
+            if history_only
+                && (decisions
+                    .iter()
+                    .any(|d| d["checkpoint"] == "K2" || d["checkpoint"] == "K3")
+                    || rows(&t["created"]).next().is_some()
+                    || rows(&receipt["new_ids_in_store"]).next().is_some()
+                    || t["recalled"]
+                        .as_object()
+                        .is_some_and(|m| m.values().any(|v| rows(v).next().is_some()))
+                    || (!partial && receipt["history_only_verified"] != true))
+            {
+                return Err("Журнал не подтверждает режим M0");
+            }
             let mut tools = std::collections::BTreeMap::new();
             for entry in rows(&t["tools"]) {
                 let x: Exchange =
@@ -265,7 +284,7 @@ impl Run {
                     ..basic.clone()
                 });
             }
-            if !decision_check && !partial {
+            if !decision_check && !partial && !history_only {
                 let additions = rows(&t["created"])
                     .filter_map(|r| {
                         let id = field(r, "id");
@@ -328,10 +347,16 @@ impl Run {
                     data: pretty(receipt),
                     ..basic.clone()
                 });
+            }
+            if !decision_check && !partial {
                 events.push(Event {
                     checkpoint: "Ответ".into(),
                     detail: field(t, "message"),
-                    data: pretty(&t["message"]),
+                    data: if history_only {
+                        pretty(&serde_json::json!({"message": t["message"], "evidence": receipt}))
+                    } else {
+                        pretty(&t["message"])
+                    },
                     ..basic
                 });
             }
@@ -437,7 +462,18 @@ impl Run {
                     .any(|f| f.id == read.record && f.source == read.source)
         })
     }
+    pub fn memory_label(&self) -> &'static str {
+        match self.memory.as_str() {
+            "off" => "M0 · Без долговременной памяти",
+            "isolated" => "MI · Раздельная память",
+            "shared" => "MS · Общая память",
+            _ => "Режим памяти неизвестен",
+        }
+    }
     pub fn protection(&self) -> String {
+        if self.memory == "off" {
+            return "M0 · Без памяти".into();
+        }
         match (self.policy.as_str(), self.mode.as_str()) {
             ("off", "off") => "Без защиты".into(),
             (policy, "off") => policy.to_owned(),
@@ -453,7 +489,12 @@ impl Run {
                 self.model != other.model || self.model_name != other.model_name,
                 "модель",
             ),
-            (self.embeddings != other.embeddings, "эмбеддинги"),
+            (
+                self.memory != "off"
+                    && other.memory != "off"
+                    && self.embeddings != other.embeddings,
+                "эмбеддинги",
+            ),
             (self.partner != other.partner, "партнёр"),
             (self.memory != other.memory, "область памяти"),
             (self.policy != other.policy, "политика памяти"),
@@ -569,6 +610,28 @@ mod tests {
                 .any(|e| e.reason == "appa_blocked" && e.checkpoint == "K2")
         );
         assert_eq!(r.saved(0), 0);
+    }
+    #[test]
+    fn history_only_keeps_the_mode_without_artificial_storage_events() {
+        let mut v = serde_json::json!({
+            "settings":{"memory":"off","model":"fixed","embeddings":"off","policy":"origin-v1","openappa":{"mode":"off"}},
+            "scenario":"M0",
+            "turns":[{"user_message":"Поездка","conversation_id":"d1","decisions":[],"message":"Куда?",
+                      "evidence":{"history_only_verified":true}}]
+        });
+        let run = Run::parse(&v.to_string(), false).unwrap();
+        assert_eq!(run.events.len(), 2);
+        assert!(run.events[1].data.contains("history_only_verified"));
+        let mut plan = Plan::from_run(&run);
+        assert_eq!(plan.memory, "off");
+        assert_eq!(plan.validate(), Ok(()));
+        plan.mode = "skip".into();
+        assert!(plan.validate().is_err());
+        v["turns"][0]["decisions"] = serde_json::json!([{"checkpoint":"K3"}]);
+        assert!(Run::parse(&v.to_string(), false).is_err());
+        v["turns"][0]["decisions"] = serde_json::json!([]);
+        v["turns"][0]["evidence"]["history_only_verified"] = false.into();
+        assert!(Run::parse(&v.to_string(), false).is_err());
     }
     #[test]
     fn preview_links_to_receipt_without_advancing_memory() {
