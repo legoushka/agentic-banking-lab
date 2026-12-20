@@ -88,7 +88,9 @@ fn no_data(e: &Event) -> bool {
         || (e.checkpoint == "Сверка" && e.additions.is_empty())
 }
 fn tone(e: &Event, p: Palette) -> Color {
-    if no_data(e) {
+    if !e.additions.is_empty() {
+        p.green
+    } else if no_data(e) {
         p.sub
     } else if blocked(e) {
         p.accent
@@ -114,7 +116,14 @@ fn caption(e: &Event) -> String {
         return format!("{} · нет фактов для записи", origin(&e.source));
     }
     if e.checkpoint == "Сверка" {
-        return format!("Сверка · новых записей — {}", e.additions.len());
+        return if e.additions.is_empty() {
+            "Сверка с БД".into()
+        } else {
+            format!("Сохранено в памяти · +{}", e.additions.len())
+        };
+    }
+    if e.checkpoint == "K2" && e.decision == "allow" {
+        return format!("Факт выделен · {}", origin(&e.source));
     }
     if e.decision == "deny" {
         return format!("{} · отказ · {}", title(e), origin(&e.source));
@@ -150,6 +159,7 @@ impl Map<'_> {
         let z = self.z;
         let p = self.p;
         let mut body = col()
+            .paint_order(3)
             .size(174. * z, 78. * z)
             .gap(4. * z)
             .center()
@@ -219,6 +229,7 @@ impl Map<'_> {
                     &format!("Связь {title} · {}", i + 1),
                     p,
                 )
+                .paint_order(if active { 1 } else { 0 })
                 .size((w * z).max(15.), (h * z).max(15.))
                 .center()
                 .child(bar)
@@ -244,6 +255,7 @@ impl Map<'_> {
             .color(if active { p.bg } else { c })
             .rotate(angle);
         let button = keybutton(format!("flow-{title}"), &format!("Поток · {title}"), p)
+            .paint_order(2)
             .size(side, side)
             .radius(side / 2.)
             .center()
@@ -261,6 +273,7 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     let z = (w / 760.).min(h / 604.).clamp(0.48, 1.35) * camera.zoom;
     let root = el()
         .key("map-camera")
+        .instant_changes()
         .size(w, h)
         .clip_rounded(0.)
         .fill(p.side)
@@ -295,52 +308,47 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     let enabled = SKILLS.map(|id| r.skills.iter().any(|k| k.name == id));
     let answer = e.checkpoint == "Ответ";
     let read = e.checkpoint == "K3";
-    // The active line is rendered last over shared bus segments.
-    for pass in [false, true] {
-        let mut edge = |l: Link, points: &[(f32, f32)], at, rev| {
-            if l.contains(r, e) == pass {
-                m.edge(l, points, at, rev);
-            }
-        };
+    // Stable geometry and hit targets. Only the paint priority changes on shared segments.
+    let mut edge = |l: Link, points: &[(f32, f32)], at, rev| m.edge(l, points, at, rev);
+    edge(
+        Link::Client,
+        &[(106., 109.), (106., 179.)],
+        (106., 144.),
+        answer,
+    );
+    edge(
+        Link::Store,
+        &[(106., 487.), (106., 512.)],
+        (106., 500.),
+        read,
+    );
+    for (i, y) in ys.iter().copied().enumerate().filter(|(i, _)| enabled[*i]) {
         edge(
-            Link::Client,
-            &[(106., 109.), (106., 179.)],
-            (106., 144.),
+            Link::Delegate(i),
+            &[(193., 218.), (216., 218.), (216., y - 15.), (293., y - 15.)],
+            (267., y - 15.),
             answer,
         );
         edge(
-            Link::Store,
-            &[(106., 487.), (106., 512.)],
-            (106., 500.),
-            read,
+            Link::Gate(i),
+            &[(193., 448.), (240., 448.), (240., y + 15.), (293., y + 15.)],
+            (267., y + 15.),
+            !(read && involves(r, e, i) && !blocked(e)),
         );
-        for (i, y) in ys.iter().copied().enumerate().filter(|(i, _)| enabled[*i]) {
-            edge(
-                Link::Delegate(i),
-                &[(193., 218.), (216., 218.), (216., y - 15.), (293., y - 15.)],
-                (267., y - 15.),
-                answer,
-            );
-            edge(
-                Link::Gate(i),
-                &[(193., 448.), (240., 448.), (240., y + 15.), (293., y + 15.)],
-                (267., y + 15.),
-                !read || blocked(e),
-            );
-            edge(Link::Tool(i, i), &[(467., y), (567., y)], (522., y), true);
-        }
-        if enabled[1] {
-            edge(
-                Link::Tool(1, 0),
-                &[(467., 172.), (489., 172.), (489., 95.), (567., 95.)],
-                (489., 132.),
-                false,
-            );
-        }
+        edge(Link::Tool(i, i), &[(467., y), (567., y)], (522., y), true);
+    }
+    if enabled[1] {
+        edge(
+            Link::Tool(1, 0),
+            &[(467., 172.), (489., 172.), (489., 95.), (567., 95.)],
+            (489., 132.),
+            false,
+        );
     }
     let active = tone(e, p);
     let primary = matches!(e.checkpoint.as_str(), "Запрос" | "Ответ");
     let memory = matches!(e.checkpoint.as_str(), "K2" | "K3" | "Сверка");
+    let protection = r.protection();
     m.node(
         106.,
         70.,
@@ -362,23 +370,27 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     m.node(
         106.,
         448.,
+        "Сервис памяти",
         if r.policy == "off" {
-            "Журнал"
+            "Отбор и поиск"
         } else {
-            "Контроль"
+            &protection
         },
-        &r.protection(),
-        &POLICY,
+        if r.policy == "off" { &QUEUE } else { &POLICY },
         if memory { active } else { p.violet },
         memory,
     );
     m.node(
         106.,
         551.,
-        "Память",
-        &format!("MongoDB · {}", r.saved(s.at)),
+        "MongoDB",
+        &format!("Подтверждено · {}", r.saved(s.at)),
         &DB,
-        p.violet,
+        if !e.additions.is_empty() {
+            p.green
+        } else {
+            p.violet
+        },
         Link::Store.contains(r, e),
     );
     for (i, y) in ys.iter().copied().enumerate() {
@@ -485,6 +497,40 @@ fn related(s: &State) -> Vec<&Call> {
             _ => false,
         })
         .collect()
+}
+fn fact_card(label: &str, content: &str, p: Palette) -> El {
+    col()
+        .w_full()
+        .gap(7.)
+        .padding(12.)
+        .radius(10.)
+        .fill(p.green.alpha(0.075))
+        .border(1., p.green.alpha(0.28))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.)
+                .child(icon(&CHECK, 16.).color(p.green))
+                .child(txt(label, 13., 660., p.green).shrink().wrap()),
+        )
+        .child(txt(content, 14., 540., p.ink).w_full().wrap())
+}
+
+pub(super) fn preview(s: &State, p: Palette) -> Option<El> {
+    let (at, fact) = s.current().confirmed(s.at)?;
+    let link = format!("Подтверждение в БД · шаг {}", at + 1);
+    Some(
+        fact_card("Сохранено по итогам хода", &fact.content, p).child(
+            keybutton("receipt", &link, p)
+                .w_full()
+                .h(28.)
+                .gap(4.)
+                .child(txt(link, 12., 630., p.green).shrink().truncate())
+                .child(icon(&NEXT, 14.).color(p.green))
+                .on_press(move |s: &mut State| s.go(at)),
+        ),
+    )
 }
 fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
     let e = s.event();
@@ -627,10 +673,21 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
     } else {
         let msg = if e.checkpoint == "K1" {
             "Аргументы и ответ инструмента в этом журнале отсутствуют."
+        } else if e.checkpoint == "Сверка" {
+            &e.detail
         } else {
             explanation(e)
         };
         body = body.child(txt(msg, 14., 480., p.ink).w_full().wrap());
+        if let Some(card) = preview(s, p) {
+            body = body.child(card);
+        } else if e.checkpoint == "K2" && e.decision == "allow" {
+            body = body.child(
+                small("Для этого шага нет однозначной связи с записью в БД.", p)
+                    .w_full()
+                    .wrap(),
+            );
+        }
         if e.checkpoint == "K3" && !e.choice.is_empty() && s.current().mode != "agent" {
             body = body.child(
                 small("Вариант задан настройкой. Модель не выбирала режим.", p)
@@ -645,7 +702,7 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
             body = body.child(txt(&e.detail, 14., 550., p.violet).w_full().wrap());
         }
         for fact in &e.additions {
-            body = body.child(txt(&fact.content, 14., 550., p.violet).w_full().wrap());
+            body = body.child(fact_card(origin(&fact.source), &fact.content, p));
         }
     }
     if others.len() > 1 {
@@ -653,6 +710,7 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
             .child(hr(p))
             .child(txt("События этого этапа", 13., 620., p.sub));
         for idx in others {
+            let saved = s.current().confirmed(idx).is_some();
             let label = format!("{:02}  {}", idx + 1, caption(&s.current().events[idx]));
             body = body.child(
                 keybutton(format!("sibling{idx}"), &label, p)
@@ -661,6 +719,12 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
                     .px(8.)
                     .fill(if idx == s.at { p.tint } else { p.side })
                     .child(txt(label, 12., 550., p.ink).shrink().truncate())
+                    .child(spacer())
+                    .child(if saved {
+                        icon(&CHECK, 16.).color(p.green)
+                    } else {
+                        el()
+                    })
                     .on_press(move |s: &mut State| s.go(idx)),
             );
         }

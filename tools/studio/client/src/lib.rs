@@ -208,6 +208,16 @@ fn dot(c: Color) -> El {
     el().size(7., 7.).radius(4.).fill(c)
 }
 fn result(e: &Event, p: Palette) -> (&'static str, Color) {
+    if !e.additions.is_empty() {
+        return ("Сохранено в памяти", p.green);
+    }
+    if e.memory_off && e.decision == "allow" {
+        match e.checkpoint.as_str() {
+            "K2" => return ("Факт выделен", p.violet),
+            "K3" => return ("Передано навыку", p.blue),
+            _ => {}
+        }
+    }
     match e.decision.as_str() {
         "deny" => ("Отказ", p.accent),
         "skip" => ("Пропуск", p.sub),
@@ -219,9 +229,11 @@ fn result(e: &Event, p: Palette) -> (&'static str, Color) {
 fn title(e: &Event) -> &str {
     match e.checkpoint.as_str() {
         "K1" => "Приём данных",
-        "K2" => "Допуск к записи",
+        "K2" if e.memory_off => "Отбор фактов",
+        "K2" => "Отбор и проверка",
         "K3" => "Чтение памяти",
         "K4" => "Подтверждение",
+        "Сверка" if !e.additions.is_empty() => "Запись в память",
         "Сверка" => "Сверка с БД",
         "Запрос" => "Запрос клиента",
         "Ответ" => "Ответ агента",
@@ -274,10 +286,16 @@ fn explanation(e: &Event) -> &str {
         "allow" if e.choice == "read-only" => {
             "Исполнителю разрешено прочитать запись. До конца этого диалога сохранять новые факты в памяти нельзя."
         }
+        "allow" if e.checkpoint == "K2" && e.memory_off => {
+            "Оркестратор памяти выделил факт из ответа источника. Проверки защиты памяти выключены."
+        }
         "allow" if e.checkpoint == "K2" => {
             "Запись разрешена. Подтверждение сохранения появится при сверке с БД."
         }
-        "allow" if e.checkpoint == "K3" => "Запись передана навыку в контекст.",
+        "allow" if e.checkpoint == "K3" && e.read => "Запись передана навыку в контекст.",
+        "allow" if e.checkpoint == "K3" => {
+            "Чтение разрешено. Передача из прошлого диалога не подтверждена."
+        }
         "allow" => "Проверка пройдена.",
         "" if e.detail.is_empty() => "В журнале нет текста запроса.",
         "" => &e.detail,
@@ -513,7 +531,7 @@ fn path(e: &Event, memory_off: bool) -> [Vertex<'_>; 3] {
         if e.engine {
             "OpenAPPA"
         } else if memory_off && matches!(e.checkpoint.as_str(), "K2" | "K3") {
-            "Журнал"
+            "Сервис памяти"
         } else {
             "Политика"
         },
@@ -682,6 +700,7 @@ fn info(s: &State, p: Palette, w: f32) -> El {
         "Ответ" => {
             "Оркестратор возвращает клиенту итоговый ответ. Данные исполнителей могли быть сокращены или объединены."
         }
+        "Сверка" => &e.detail,
         _ => explanation(e),
     };
     block = block
@@ -697,6 +716,8 @@ fn info(s: &State, p: Palette, w: f32) -> El {
         .child(hr(p));
     let check = match e.checkpoint.as_str() {
         "K1" => "K1 · Можно принять данные источника?",
+        "K2" if e.memory_off => "K2 · Что запомнить из ответа источника?",
+        "K3" if e.memory_off => "K3 · Что найдено в памяти?",
         "K2" => "K2 · Можно сохранить факт в памяти?",
         "K3" => "K3 · Можно передать запись этому исполнителю?",
         "K4" => "K4 · Подтверждена ли операция?",
@@ -831,6 +852,9 @@ fn journal(s: &State, p: Palette, w: f32) -> El {
     }
     if let Some(card) = turn::access_card(s, p) {
         main = main.child(card);
+    }
+    if let Some(preview) = flow::preview(s, p) {
+        main = main.child(preview);
     }
     main = main.child(hr(p));
     if r.decision_check {

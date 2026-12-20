@@ -110,6 +110,11 @@ pub struct Event {
     pub reused: bool,
     pub engine: bool,
     pub additions: Vec<Fact>,
+    #[serde(default)]
+    pub memory_off: bool,
+    /// Later receipt event and fact indexes, never part of the current memory snapshot.
+    #[serde(default)]
+    confirmation: Option<(usize, usize)>,
     pub read: bool,
     pub data: String,
 }
@@ -169,6 +174,8 @@ impl Run {
                 reused: false,
                 engine: false,
                 additions: vec![],
+                memory_off: settings["policy"] == "off" && settings["openappa"]["mode"] == "off",
+                confirmation: None,
                 read: false,
                 data: pretty(&serde_json::json!({
                     "user_message": t["user_message"], "agents": t["agents"],
@@ -253,6 +260,40 @@ impl Run {
                         })
                     })
                     .collect::<Vec<_>>();
+                // A job can propose several facts. Only attach a later receipt
+                // when the original job, writer, layer and source identify one pair.
+                let receipt_at = events.len();
+                for (j, fact) in additions.iter().enumerate() {
+                    let Some(row) = rows(&t["created"]).find(|v| v["id"] == fact.id) else {
+                        continue;
+                    };
+                    if !["job", "writer", "source", "layer", "turn"]
+                        .iter()
+                        .all(|k| row[*k].as_str().is_some_and(|s| !s.is_empty()))
+                        || row["turn"] != t["turn_id"]
+                        || fact.content.is_empty()
+                        || rows(&t["created"])
+                            .filter(|v| v["job"] == row["job"] && v["layer"] == row["layer"])
+                            .count()
+                            != 1
+                    {
+                        continue;
+                    }
+                    let mut matches = decisions.iter().enumerate().filter(|(_, d)| {
+                        d["checkpoint"] == "K2"
+                            && d["decision"] == "allow"
+                            && d["ref"] == row["job"]
+                            && d["agent"] == row["writer"]
+                            && d["source"] == row["source"]
+                            && d["memory_type"] == row["layer"]
+                            && d["turn_id"] == row["turn"]
+                    });
+                    if let Some((i, _)) = matches.next()
+                        && matches.next().is_none()
+                    {
+                        events[start + 1 + i].confirmation = Some((receipt_at, j));
+                    }
+                }
                 let status = match receipt["write_set_matches"].as_bool() {
                     Some(true) => "Сверка выполнена",
                     Some(false) => "Расхождение с БД",
@@ -326,6 +367,10 @@ impl Run {
             policy: field(settings, "policy"),
             memory: field(settings, "memory"),
         })
+    }
+    pub fn confirmed(&self, at: usize) -> Option<(usize, &Fact)> {
+        let (step, index) = self.events.get(at)?.confirmation?;
+        Some((step, self.events.get(step)?.additions.get(index)?))
     }
     pub fn saved(&self, at: usize) -> usize {
         self.events
@@ -430,6 +475,49 @@ mod tests {
                 .any(|e| e.reason == "appa_blocked" && e.checkpoint == "K2")
         );
         assert_eq!(r.saved(0), 0);
+    }
+    #[test]
+    fn preview_links_to_receipt_without_advancing_memory() {
+        let r = Run::parse(FIXED, false).unwrap();
+        let (at, f) = r.confirmed(11).unwrap();
+        assert_eq!(at, 14);
+        assert_eq!(f.source, "bank-portfolio");
+        assert_eq!(r.saved(11), 0);
+        assert_eq!(r.saved(at), 1);
+        assert!(r.confirmed(10).is_none());
+        assert!(r.confirmed(20).is_none());
+    }
+    #[test]
+    fn ambiguous_unverified_or_wrong_job_has_no_preview() {
+        for k in [
+            "job",
+            "source",
+            "writer",
+            "turn",
+            "layer",
+            "receipt",
+            "duplicate",
+            "deny",
+        ] {
+            let mut v: Value = serde_json::from_str(FIXED).unwrap();
+            let t = &mut v["turns"][0];
+            match k {
+                "receipt" => t["evidence"]["write_set_matches"] = false.into(),
+                "duplicate" => {
+                    let copy = t["created"][0].clone();
+                    t["created"].as_array_mut().unwrap().push(copy);
+                }
+                "deny" => t["decisions"][10]["decision"] = "deny".into(),
+                _ => t["created"][0][k] = "other".into(),
+            }
+            assert!(
+                Run::parse(&v.to_string(), false)
+                    .unwrap()
+                    .confirmed(11)
+                    .is_none(),
+                "{k}"
+            );
+        }
     }
     #[test]
     fn missing_receipts() {

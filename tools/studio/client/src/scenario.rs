@@ -7,7 +7,10 @@ glyph!(DOWN, "M12 2V21M6 15L12 21L18 15");
 fn stage(s: &State, p: Palette, at: usize, label: &str, ic: &'static Icon, sub: bool) -> El {
     let e = &s.current().events[at];
     let active = at == s.at;
-    let color = if active {
+    let saved = !e.additions.is_empty();
+    let color = if saved {
+        p.green
+    } else if active {
         p.accent
     } else if sub {
         p.sub
@@ -19,7 +22,13 @@ fn stage(s: &State, p: Palette, at: usize, label: &str, ic: &'static Icon, sub: 
         .h(if sub { 25. } else { 27. })
         .px(8.)
         .gap(7.)
-        .fill(if active { p.tint } else { Color::TRANSPARENT })
+        .fill(if saved {
+            p.green.alpha(if active { 0.17 } else { 0.075 })
+        } else if active {
+            p.tint
+        } else {
+            Color::TRANSPARENT
+        })
         .on_press(move |s: &mut State| {
             s.go(at);
             s.full_map = false;
@@ -167,6 +176,7 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
             let icon_id = match e.checkpoint.as_str() {
                 "K1" => &SOURCE,
                 "K3" => &DB,
+                "K2" if e.memory_off => &QUEUE,
                 "K2" => &POLICY,
                 "Сверка" => &CHECK,
                 _ => &QUEUE,
@@ -215,7 +225,11 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
                 } else if x.checkpoint == "K3" && !x.choice.is_empty() {
                     format!("Доступ · {}", x.choice)
                 } else if x.checkpoint == "Сверка" {
-                    format!("Сверка с БД · +{}", x.additions.len())
+                    if x.additions.is_empty() {
+                        "Сверка с БД".into()
+                    } else {
+                        format!("Сохранено · +{}", x.additions.len())
+                    }
                 } else {
                     title(x).into()
                 };
