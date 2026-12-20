@@ -11,6 +11,7 @@ from services.common.llm import LLMClient
 from services.common.skill_contract import Experiment
 from services.memory_service import app as memory
 from services.memory_service import orchestrator as migration
+from services.memory_service.core import EmbeddingClient
 
 from .assistant import Assistant
 from .model import FixedModel, LocalEmbeddings
@@ -78,21 +79,23 @@ def settings():
 
 
 @asynccontextmanager
-async def worker():
+async def worker(*, batch: bool = False):
     mode, memory_mode, auth, run = settings()
     # The main stand's clients resolve database settings when connect() is called.
     os.environ["MONGODB_URL"] = "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=12000"
     os.environ["MONGODB_DATABASE"] = "bank_lite"
     policy = Policy(os.getenv("LITE_POLICY", "origin-v1"))
     strategy = os.getenv("LITE_OPENAPPA", "off")
+    if policy.name == "off" and (not batch or auth != "demo" or strategy != "off"):
+        raise ValueError("Memory policy off requires a local demo batch without OpenAPPA")
     if strategy == "agent" and mode != "real":
         raise ValueError("OpenAPPA agent mode requires the configured model")
     appa = None
+    embeddings = EmbeddingClient("banking-lite") if mode == "real" else LocalEmbeddings()
     with private_mongo():
         try:
             await memory.store.connect()
             await migration.store.connect()
-            embeddings = LocalEmbeddings()
             memory.embeddings = migration.embeddings = embeddings
             model = LLMClient("banking-lite") if mode == "real" else FixedModel()
             migration.llm = model
@@ -108,6 +111,7 @@ async def worker():
                     "run_id": run,
                     "memory": memory_mode,
                     "model": mode,
+                    "model_name": os.getenv("OPENAI_MODEL") if mode == "real" else "fixed",
                     "explain_routing": explain,
                     "travel_partner": TRAVEL_PROVIDER,
                     "authentication": auth,
@@ -122,6 +126,8 @@ async def worker():
                 appa.close()
             await memory.store.close()
             await migration.store.close()
+            if isinstance(embeddings, EmbeddingClient):
+                await embeddings.client.close()
             if isinstance(migration.llm, LLMClient):
                 await migration.llm.client.close()
             if os.getenv("LANGFUSE_PUBLIC_KEY"):

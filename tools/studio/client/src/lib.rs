@@ -277,7 +277,7 @@ fn explanation(e: &Event) -> &str {
         "allow" if e.checkpoint == "K2" => {
             "Запись разрешена. Подтверждение сохранения появится при сверке с БД."
         }
-        "allow" if e.checkpoint == "K3" => "Политика разрешила чтение записи.",
+        "allow" if e.checkpoint == "K3" => "Запись передана навыку в контекст.",
         "allow" => "Проверка пройдена.",
         "" if e.detail.is_empty() => "В журнале нет текста запроса.",
         "" => &e.detail,
@@ -387,7 +387,46 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
             680.,
             p.ink,
         ));
-    if w > 1220. {
+    let mut variants = vec![];
+    if w >= 1200. && !s.list {
+        for (i, run) in s.runs.iter().enumerate() {
+            if r.same_scenario(run)
+                && (run.policy == "origin-v1" || (run.policy == "off" && run.mode == "off"))
+            {
+                let name = run.protection();
+                if let Some((j, _)) = variants.iter_mut().find(|(_, label)| *label == name) {
+                    if i == s.run {
+                        *j = i;
+                    }
+                } else {
+                    variants.push((i, name));
+                }
+            }
+        }
+    }
+    let switch = (2..=3).contains(&variants.len()) && variants.iter().any(|(i, _)| *i == s.run);
+    if switch {
+        let mut modes = row().gap(2.).padding(3.).radius(9.).fill(p.side);
+        for (i, name) in variants {
+            let active = i == s.run;
+            let mut item = keybutton(format!("variant{i}"), &name, p).h(29.).px(9.);
+            if active {
+                item = item.fill(p.bg).shadow(1., 2., p.ink.alpha(0.08));
+            }
+            modes = modes.child(
+                item.child(txt(name, 13., 600., if active { p.accent } else { p.sub }))
+                    .on_press(move |s: &mut State| {
+                        if s.run != i {
+                            s.load(i)
+                        }
+                    }),
+            );
+        }
+        if w >= 1310. {
+            bar = bar.child(small("Записи", p));
+        }
+        bar = bar.child(modes);
+    } else if w > 1220. {
         bar = bar
             .child(small("/     Память агентов", p))
             .child(small("/", p))
@@ -416,7 +455,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 }),
         )
     }
-    if w > 1060. {
+    if w > 1060. && !switch {
         bar = bar.child(tag(
             if r.decision_check {
                 "Тест API"
@@ -458,7 +497,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
     )
 }
 type Vertex<'a> = (&'a str, &'a str, &'static Icon);
-fn path(e: &Event) -> [Vertex<'_>; 3] {
+fn path(e: &Event, memory_off: bool) -> [Vertex<'_>; 3] {
     let skill = (
         if e.agent.contains(", ") {
             "Исполнители"
@@ -473,6 +512,8 @@ fn path(e: &Event) -> [Vertex<'_>; 3] {
     let policy = (
         if e.engine {
             "OpenAPPA"
+        } else if memory_off && matches!(e.checkpoint.as_str(), "K2" | "K3") {
+            "Журнал"
         } else {
             "Политика"
         },
@@ -512,7 +553,7 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
     let blocked = matches!(e.decision.as_str(), "deny" | "skip" | "review");
     let boxw = ((w - if w > 515. { 102. } else { 58. }) / 3.).clamp(92., 240.);
     let mut content = col().w_full().gap(15.);
-    for (i, (label, kind, ic)) in path(e).into_iter().enumerate() {
+    for (i, (label, kind, ic)) in path(e, s.current().policy == "off").into_iter().enumerate() {
         let color = [p.blue, p.accent, p.violet][i];
         if i > 0 {
             let stop = i == 2 && blocked;
@@ -560,7 +601,7 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
         );
     }
     let hint = if let Some(i) = s.selected {
-        let (name, kind, _) = path(e)[i];
+        let (name, kind, _) = path(e, s.current().policy == "off")[i];
         let raw = match kind {
             "Исполнитель" => &e.agent,
             "Выбор агента" | "Сборка ответа" => "Решение по запросу клиента",
@@ -738,16 +779,26 @@ fn journal(s: &State, p: Palette, w: f32) -> El {
                 .w_full()
                 .wrap(),
         );
-    let mut badges = row().gap(6.).child(tag(&r.policy, p.sub)).child(tag(
-        if r.memory == "shared" {
-            "Общая память"
-        } else if r.memory == "isolated" {
-            "Раздельная память"
-        } else {
-            "Память · ?"
-        },
-        p.blue,
-    ));
+    let mut badges = row()
+        .gap(6.)
+        .child(tag(
+            if r.policy == "off" {
+                "Без защиты памяти"
+            } else {
+                &r.policy
+            },
+            p.sub,
+        ))
+        .child(tag(
+            if r.memory == "shared" {
+                "Общая память"
+            } else if r.memory == "isolated" {
+                "Раздельная память"
+            } else {
+                "Память · ?"
+            },
+            p.blue,
+        ));
     if w > 425. {
         badges = badges.child(tag(&format!("OpenAPPA · {}", r.mode), p.accent));
     }
@@ -763,7 +814,9 @@ fn journal(s: &State, p: Palette, w: f32) -> El {
                 } else if e.agent.is_empty() && e.checkpoint == "Ответ" {
                     "Оркестратор → Клиент".to_string()
                 } else {
-                    path(e).map(|v| v.0).join("  /  ")
+                    path(e, s.current().policy == "off")
+                        .map(|v| v.0)
+                        .join("  /  ")
                 },
                 14.,
                 600.,
@@ -980,7 +1033,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             format!(
                                 "{}   /   {}   /   {}   /   {}   /   {}",
                                 r.scenario,
-                                r.mode,
+                                r.protection(),
                                 r.policy,
                                 r.events
                                     .iter()

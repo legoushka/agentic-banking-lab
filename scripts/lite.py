@@ -22,7 +22,12 @@ def parse_args():
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--parallel", type=int, default=1)
     parser.add_argument("--memory", choices=("shared", "isolated"), default="shared")
-    parser.add_argument("--policy", choices=("origin-v1", "writer-only"), default="origin-v1")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--policy", choices=("origin-v1", "writer-only"), default="origin-v1")
+    policy.add_argument(
+        "--no-defense", action="store_const", const="off", dest="policy",
+        help="Synthetic batch only: disable memory policy (K2/K3) and OpenAPPA",
+    )
     parser.add_argument(
         "--openappa",
         choices=("off", "skip", "read-only", "agent"),
@@ -71,6 +76,8 @@ def parse_args():
     args = parser.parse_args()
     if args.runs < 1 or args.parallel < 1 or not 1 <= args.port <= 65535:
         parser.error("Expected positive --runs, --parallel and valid --port")
+    if args.policy == "off" and (args.ui or args.openappa != "off"):
+        parser.error("--no-defense requires synthetic batch mode and --openappa off")
     if args.capture_flows and args.ui:
         parser.error("--capture-flows requires batch mode")
     if args.capture_prompts and (args.ui or not args.real):
@@ -105,7 +112,16 @@ def config(args):
                 "Set them in the environment or use --no-llm for fixed answers."
             )
         result.update({k: os.environ[key].strip() for k, key in connection.items()})
-        if result["OPENAI_BASE_URL"].lower().startswith("https://"):
+        model = (os.getenv("BENCH_EMBEDDING_MODEL") if bench else None) or os.getenv(
+            "EMBEDDING_MODEL"
+        )
+        if model:
+            result["EMBEDDING_MODEL"] = model.strip()
+        embedding_pair = ("EMBEDDING_BASE_URL", "EMBEDDING_API_KEY")
+        if any(os.getenv(k) for k in embedding_pair):
+            result.update({k: os.getenv(k, "").strip() for k in embedding_pair})
+        if any(result.get(key, "").lower().startswith("https://")
+               for key in ("OPENAI_BASE_URL", "EMBEDDING_BASE_URL")):
             # Use the launcher's public trust roots for HTTPS, including university
             # proxies. Never mount a host directory or pass a private key to Docker.
             roots = ssl.create_default_context().get_ca_certs(binary_form=True)

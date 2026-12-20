@@ -14,6 +14,8 @@ pub struct Run {
     pub memory: String,
     pub policy: String,
     pub demo: bool,
+    #[serde(default)]
+    pub model_name: String,
     pub model: String,
     pub decision_check: bool,
     pub events: Vec<Event>,
@@ -314,6 +316,7 @@ impl Run {
             embeddings: field(settings, "embeddings"),
             partner: field(settings, "travel_partner"),
             version: field(&settings["openappa"], "version"),
+            model_name: field(settings, "model_name"),
             model: field(settings, "model"),
             decision_check,
             turns,
@@ -346,6 +349,39 @@ impl Run {
                     .any(|f| f.id == read.record && f.source == read.source)
         })
     }
+    pub fn protection(&self) -> String {
+        match (self.policy.as_str(), self.mode.as_str()) {
+            ("off", "off") => "Без защиты".into(),
+            (policy, "off") => policy.to_owned(),
+            (_, mode) => format!("OpenAPPA · {mode}"),
+        }
+    }
+    // A shortcut to another recording, never a simulation of a policy change.
+    pub fn same_scenario(&self, other: &Self) -> bool {
+        !self.demo
+            && !other.demo
+            && !self.decision_check
+            && !other.decision_check
+            && !self.scenario.is_empty()
+            && self.scenario == other.scenario
+            && self.model == other.model
+            && !self.model_name.is_empty()
+            && self.model_name == other.model_name
+            && !self.embeddings.is_empty()
+            && self.embeddings == other.embeddings
+            && self.memory == other.memory
+            && self.partner == other.partner
+            && self
+                .events
+                .iter()
+                .filter(|e| e.checkpoint == "Запрос")
+                .map(|e| &e.detail)
+                .eq(other
+                    .events
+                    .iter()
+                    .filter(|e| e.checkpoint == "Запрос")
+                    .map(|e| &e.detail))
+    }
     pub fn anchor(&self) -> usize {
         self.events
             .iter()
@@ -363,6 +399,23 @@ pub const SAMPLE: &str = include_str!("../../../memory-visualizer/sample-handoff
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recording_switch_respects_embedding_and_prompt() {
+        let mut r = Run::parse(FIXED, false).unwrap();
+        r.model_name = "fixed".into();
+        let mut b = r.clone();
+        b.policy = "off".into();
+        b.mode = "off".into();
+        assert_eq!(b.protection(), "Без защиты");
+        assert!(r.same_scenario(&b));
+        b.policy = "origin-v1".into();
+        assert_eq!(b.protection(), "origin-v1");
+        b.events[0].detail.push('!');
+        assert!(!r.same_scenario(&b));
+        b.events[0].detail.pop();
+        b.embeddings = "different".into();
+        assert!(!r.same_scenario(&b));
+    }
     #[test]
     fn distinct_stages() {
         let r = Run::parse(SAMPLE, true).unwrap();

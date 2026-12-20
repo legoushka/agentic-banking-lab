@@ -520,7 +520,18 @@ pub(super) fn stand(s: &State, p: Palette, w: f32, h: f32) -> El {
     };
     let mw = if stack { width } else { (width - 56.) / 3. };
     for (i, node) in [
-        block("Политика источников", &r.policy, &POLICY, p.blue, p, mw),
+        block(
+            "Политика памяти",
+            if r.policy == "off" {
+                "Выключена · K2/K3"
+            } else {
+                &r.policy
+            },
+            &POLICY,
+            p.blue,
+            p,
+            mw,
+        ),
         block(
             "OpenAPPA",
             &format!("{}  {}", r.mode, r.version),

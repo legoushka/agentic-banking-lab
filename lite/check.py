@@ -32,11 +32,21 @@ RESPONSES = {
 
 class Provider(BaseHTTPRequestHandler):
     calls = Counter()
+    embedding_calls = 0
     responses = RESPONSES
 
     def do_POST(self):  # noqa: N802
-        assert self.path == "/v1/chat/completions"
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/embeddings":
+            Provider.embedding_calls += 1
+            self.reply(json.dumps({
+                "object": "list",
+                "model": request["model"],
+                "data": [{"object": "embedding", "embedding": [1.0, 0.0], "index": i}
+                         for i in range(len(request["input"]))],
+            }).encode())
+            return
+        assert self.path == "/v1/chat/completions"
         system = request["messages"][0]["content"]
         title = json.loads(system.split("JSON Schema: ", 1)[1])["title"]
         self.calls[title] += 1
@@ -58,6 +68,9 @@ class Provider(BaseHTTPRequestHandler):
                 ],
             }
         ).encode()
+        self.reply(data)
+
+    def reply(self, data):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -187,6 +200,7 @@ if __name__ == "__main__":
             asyncio.run(check())
             os.environ["LITE_EXPLAIN_ROUTING"] = "1"
             asyncio.run(check_explanations())
+            assert Provider.embedding_calls > 0
             print("Opt-in routing explanations OK")
         finally:
             provider.shutdown()

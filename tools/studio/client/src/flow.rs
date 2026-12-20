@@ -362,8 +362,12 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
     m.node(
         106.,
         448.,
-        "Контроль",
-        &format!("OpenAPPA · {}", r.mode),
+        if r.policy == "off" {
+            "Журнал"
+        } else {
+            "Контроль"
+        },
+        &r.protection(),
         &POLICY,
         if memory { active } else { p.violet },
         memory,
@@ -409,7 +413,11 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
             .child(txt(
                 format!(
                     "{}   /   {}",
-                    r.policy,
+                    if r.policy == "off" {
+                        "Без защиты памяти"
+                    } else {
+                        &r.policy
+                    },
                     if r.memory == "shared" {
                         "Общая память"
                     } else {

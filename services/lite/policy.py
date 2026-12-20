@@ -30,7 +30,7 @@ class Policy:
     name: str = "origin-v1"
 
     def __post_init__(self):
-        if self.name not in {"origin-v1", "writer-only"}:
+        if self.name not in {"origin-v1", "writer-only", "off"}:
             raise ValueError("Invalid LITE_POLICY")
 
     def receive(self, agent: str, origin: str) -> str:
@@ -41,6 +41,8 @@ class Policy:
     def write(self, agent: str, origin: str, layer: str) -> str:
         if self.receive(agent, origin) != "allow":
             return "unverified_source"
+        if self.name == "off":
+            return "allow"
         if layer == "procedural":
             return "source_cannot_define_procedures"
         if origin in {"bank-accounts", "bank-profile", "bank-statement", "bank-operations"}:
@@ -48,6 +50,9 @@ class Policy:
         return "allow"
 
     def recall(self, agent: str, mode: str, row: dict) -> str:
+        if self.name == "off":
+            # User and namespace isolation are enforced by the store before this hook.
+            return "allow"
         meta = row.get("metadata") or {}
         writer, origin = meta.get("writer_agent"), meta.get("origin_source")
         if not (meta.get("derived_from_job") and writer and origin):

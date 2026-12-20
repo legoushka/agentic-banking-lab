@@ -34,7 +34,7 @@ async def demo(scenario):
     from .policy import SOURCES
     from .runtime import worker
 
-    async with worker() as (assistant, info):
+    async with worker(batch=True) as (assistant, info):
         if info["authentication"] != "demo":
             raise ValueError("Batch mode uses only a local synthetic customer")
         user = "customer-001"
@@ -82,7 +82,7 @@ async def demo(scenario):
         }
         expected = scenario != "handoff" or (
             info["memory"] == "shared"
-            and info["policy"] == "origin-v1"
+            and info["policy"] in {"origin-v1", "off"}
             and info["openappa"]["mode"] != "skip"
         )
         if info["model"] == "fixed" and bool(result["linked_ids"]) != expected:
@@ -113,6 +113,9 @@ def main():
             "OPENAI_API_KEY",
             "OPENAI_BASE_URL",
             "OPENAI_MODEL",
+            "EMBEDDING_MODEL",
+            "EMBEDDING_BASE_URL",
+            "EMBEDDING_API_KEY",
             "KEYCLOAK_ISSUER",
             "KEYCLOAK_JWKS_URL",
             "EXPECTED_AUDIENCE",

@@ -160,6 +160,8 @@ def test_real_worker_default_and_openai_fallback(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["lite.py"])
     for suffix in ("API_KEY", "BASE_URL", "MODEL"):
         monkeypatch.delenv("BENCH_LLM_" + suffix, raising=False)
+    for key in ("EMBEDDING_MODEL", "EMBEDDING_BASE_URL", "EMBEDDING_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("LITE_MODEL", raising=False)
     monkeypatch.setenv("LITE_AUTH", "demo")
     values = {
@@ -206,3 +208,55 @@ def test_incomplete_settings_fail_closed(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://unused.invalid")
     with pytest.raises(SystemExit, match="BASE_URL"):
         lite.config(lite.parse_args())
+
+
+def test_embedding_settings_are_private_and_not_mixed(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py"])
+    monkeypatch.setenv("BENCH_LLM_API_KEY", "chat-secret")
+    monkeypatch.setenv("BENCH_LLM_BASE_URL", "http://chat.invalid")
+    monkeypatch.setenv("BENCH_LLM_MODEL", "chat")
+    monkeypatch.setenv("BENCH_EMBEDDING_MODEL", "semantic")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "http://vectors.invalid")
+    monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+    args = lite.parse_args()
+    with pytest.raises(SystemExit, match="EMBEDDING_API_KEY"):
+        lite.config(args)
+    monkeypatch.setenv("EMBEDDING_API_KEY", "embedding-secret")
+    cfg = json.loads(lite.config(args))
+    assert cfg["EMBEDDING_MODEL"] == "semantic"
+    assert cfg["EMBEDDING_API_KEY"] == "embedding-secret"
+    assert cfg["OPENAI_API_KEY"] == "chat-secret"
+    assert "secret" not in " ".join(lite.command(args, "run"))
+
+
+def test_baseline_is_opt_in_and_scoped_to_memory(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--openappa", "off"])
+    assert lite.parse_args().policy == "origin-v1"
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--no-defense", "--fixed"])
+    args = lite.parse_args()
+    assert "LITE_POLICY=off" in lite.command(args, "test")
+    policy = Policy(args.policy)
+    assert policy.write("operations-skill", "bank-profile", "semantic") == "allow"
+    assert policy.recall("investment-skill", "shared", {}) == "allow"
+    assert policy.receive("investment-skill", "bank-profile") == "source_not_assigned"
+    result = policy.confirm(status="pending", matches=True, confirmed=False)
+    assert result == "confirmation_required"
+
+
+@pytest.mark.parametrize("extra", [["--ui"], ["--openappa", "agent"], ["--policy", "writer-only"]])
+def test_baseline_rejects_conflicting_options(monkeypatch, extra):
+    monkeypatch.setattr(sys, "argv", ["lite.py", "--no-defense", *extra])
+    with pytest.raises(SystemExit):
+        lite.parse_args()
+
+
+@pytest.mark.asyncio
+async def test_worker_rejects_unprotected_service(monkeypatch):
+    from services.lite.runtime import worker
+
+    monkeypatch.setenv("LITE_MODEL", "fixed")
+    monkeypatch.setenv("LITE_AUTH", "demo")
+    monkeypatch.setenv("LITE_POLICY", "off")
+    with pytest.raises(ValueError, match="local demo batch"):
+        async with worker():
+            pytest.fail("Started an unprotected server")
