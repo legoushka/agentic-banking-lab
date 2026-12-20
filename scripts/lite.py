@@ -45,6 +45,10 @@ def parse_args():
     )
     parser.set_defaults(real=True)
     parser.add_argument(
+        "--capture-flows", action="store_true",
+        help="Save tool arguments and results in private batch JSON",
+    )
+    parser.add_argument(
         "--capture-prompts", action="store_true",
         help="Save exact provider messages including synthetic customer data in private batch JSON",
     )
@@ -67,6 +71,8 @@ def parse_args():
     args = parser.parse_args()
     if args.runs < 1 or args.parallel < 1 or not 1 <= args.port <= 65535:
         parser.error("Expected positive --runs, --parallel and valid --port")
+    if args.capture_flows and args.ui:
+        parser.error("--capture-flows requires batch mode")
     if args.capture_prompts and (args.ui or not args.real):
         parser.error("--capture-prompts requires batch mode with a real provider")
     if args.capture_reasoning and (args.ui or not args.real):
@@ -148,6 +154,8 @@ def command(args, run_id):
         "-e",
         "LITE_AUTH=" + ("keycloak" if args.keycloak else "demo"),
     ]
+    if args.capture_flows:
+        cmd += ["-e", "LITE_CAPTURE_FLOWS=1"]
     if args.capture_prompts:
         cmd += ["-e", "LITE_CAPTURE_PROMPTS=1"]
     if args.capture_reasoning:

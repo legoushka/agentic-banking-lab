@@ -3,12 +3,13 @@ use studio_model::{Call, Skill};
 
 #[derive(PartialEq, Copy, Clone)]
 pub(super) enum Panel {
+    Flow,
     Step,
     Stand,
     Prompts,
 }
 
-fn access_call(s: &State) -> Option<&Call> {
+pub(super) fn access_call(s: &State) -> Option<&Call> {
     let e = s.event();
     let t = &s.current().turns[e.turn - 1];
     let d = t.access.get(e.access_ref?)?.as_ref()?;
@@ -21,11 +22,11 @@ fn focus(s: &State) -> usize {
         return c.id;
     }
     if s.event().checkpoint == "K2" {
-        if let Some(c) = t
-            .calls
-            .iter()
-            .find(|c| source(c).as_deref() == Some(&s.event().source))
-        {
+        if let Some(c) = t.calls.iter().find(|c| {
+            memory_input(c).is_some_and(|meta| {
+                meta["source"] == s.event().source && meta["writer_agent"] == s.event().agent
+            })
+        }) {
             return c.id;
         }
     }
@@ -49,6 +50,7 @@ pub(super) fn sync_selection(s: &mut State) {
                 .unwrap_or(0);
         }
         Panel::Prompts => s.call = focus(s),
+        Panel::Flow => s.camera.follow(),
         Panel::Step => {}
     }
 }
@@ -56,6 +58,7 @@ pub(super) fn sync_selection(s: &mut State) {
 pub(super) fn tabs(s: &State, p: Palette, w: f32) -> El {
     let mut tabs = row().gap(2.).padding(3.).radius(9.).fill(p.side);
     for (i, (panel, name, ic)) in [
+        (Panel::Flow, "Потоки", &ARROW),
         (Panel::Step, "Шаг", &QUEUE),
         (Panel::Stand, "Стенд", &LAYERS),
         (Panel::Prompts, "Промпты", &AGENT),
@@ -66,16 +69,16 @@ pub(super) fn tabs(s: &State, p: Palette, w: f32) -> El {
         let active = s.panel == panel && !s.list && !s.full_map;
         let c = if active { p.accent } else { p.sub };
         let mut b = keybutton(format!("panel{i}"), name, p)
-            .px(if w < 540. { 5. } else { 10. })
+            .px(if w < 690. { 5. } else { 10. })
             .h(29.)
             .gap(6.);
         if active {
             b = b.fill(p.bg).shadow(1., 2., p.ink.alpha(0.08));
         }
-        if w > 910. || w < 540. {
+        if w > 910. || w < 690. {
             b = b.child(icon(ic, 15.).color(c));
         }
-        if w >= 540. {
+        if w >= 690. {
             b = b.child(txt(name, 13., 600., c));
         }
         tabs = tabs.child(b.on_press(move |s: &mut State| {
@@ -141,14 +144,17 @@ pub(super) fn offer(s: &State, p: Palette) -> Option<El> {
 }
 
 fn source(c: &Call) -> Option<String> {
+    Some(memory_input(c)?["source"].as_str()?.to_owned())
+}
+pub(super) fn memory_input(c: &Call) -> Option<serde_json::Value> {
     if c.operation != "migrate_working_memory" {
         return None;
     }
     let input = c.messages.iter().find(|m| m.role == "user")?;
     let payload: serde_json::Value = serde_json::from_str(&input.content).ok()?;
-    Some(payload["source_metadata"]["source"].as_str()?.to_owned())
+    Some(payload["source_metadata"].clone())
 }
-fn operation(op: &str) -> &str {
+pub(super) fn operation(op: &str) -> &str {
     match op {
         "choose_memory_access" => "Выбор OpenAPPA",
         "route_skill" => "Выбор навыка",
@@ -265,6 +271,14 @@ fn prompts(s: &State, p: Palette, w: f32, h: f32) -> El {
                 ),
         );
     }
+    if !c.response.is_null() {
+        content = content.child(flow::json_block("Ответ модели", &c.response, p));
+    }
+    if !c.reasoning_content.is_empty() {
+        content = content
+            .child(txt("Reasoning", 14., 620., p.violet))
+            .child(txt(&c.reasoning_content, 14., 450., p.ink).w_full().wrap());
+    }
     let body = if narrow { col() } else { row() };
     out = out.child(body.gap(18.).w_full().child(list).child(content));
     out
@@ -292,7 +306,7 @@ fn block(title: &str, sub: &str, ic: &'static Icon, c: Color, p: Palette, w: f32
 fn arrow(c: Color) -> El {
     row().w(28.).center().child(icon(&ARROW, 18.).color(c))
 }
-fn current(e: &Event, k: &Skill) -> bool {
+pub(super) fn current(e: &Event, k: &Skill) -> bool {
     e.agent == k.identity || e.agent.split(", ").any(|a| a == k.name)
 }
 fn services(k: &Skill) -> &'static str {
@@ -307,7 +321,7 @@ fn services(k: &Skill) -> &'static str {
 fn used(r: &Run, k: &Skill) -> bool {
     r.events.iter().any(|e| current(e, k))
 }
-fn stand(s: &State, p: Palette, w: f32, h: f32) -> El {
+pub(super) fn stand(s: &State, p: Palette, w: f32, h: f32) -> El {
     let r = s.current();
     let width = w - 40.;
     let compact = width < 780.;
@@ -539,6 +553,7 @@ fn stand(s: &State, p: Palette, w: f32, h: f32) -> El {
 }
 pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
     match s.panel {
+        Panel::Flow => flow::view(s, p, w, h),
         Panel::Stand => stand(s, p, w, h),
         _ => prompts(s, p, w, h),
     }

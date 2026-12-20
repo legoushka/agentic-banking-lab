@@ -8,11 +8,13 @@ from fastapi import HTTPException
 
 from services.banking_agent.agents import SkillAgent
 from services.banking_agent.orchestrator import OrchestratorGraph, ResponsePlan, Routing
+from services.common.llm import call_actor
 from services.common.skill_contract import SKILLS, Experiment
 from services.common.tracing import experiment_context, observation
 
 from . import sources
 from .evidence import receipt
+from .flows import SkillTrace
 from .memory import History, SkillMemory, consolidate, local_actor
 from .policy import Journal, Policy
 from .routing import RoutingLog
@@ -43,6 +45,7 @@ class LiteAgent(SkillAgent):
     tool_names = SkillAgent.tool_names | {"payments": ["payment-center.list_requests"]}
 
     def __init__(self, kind, model, mode, journal):
+        self.trace = SkillTrace()
         self.kind = kind
         self.identity = IDENTITIES[kind]
         self.abs_mcp_mode = "secure"
@@ -52,13 +55,19 @@ class LiteAgent(SkillAgent):
         self.memory = SkillMemory(actor, mode, journal)
         self.exchange = self.tokens = sources.LocalChannel()
         if kind in {"operations", "investments"}:
-            self.bank = sources.bank_service(actor)
+            self.bank = self.trace.wrap(sources.bank_service(actor), "abs")
         if kind == "payments":
-            self.center = sources.payment_center(journal.db, actor)
+            self.center = self.trace.wrap(
+                sources.payment_center(journal.db, actor), "payment-center"
+            )
         if kind == "investments":
-            self.search = sources.news_service(actor)
+            self.search = self.trace.wrap(sources.news_service(actor), "financial-news")
         if kind == "travel":
-            self.partner = sources.travel_partner()
+            self.partner = self.trace.wrap(sources.travel_partner(), "travel-partner")
+
+    async def run(self, task, *, user_id, subject_token):
+        with call_actor(self.identity):
+            return await super().run(task, user_id=user_id, subject_token=subject_token)
 
     async def sources(self, task, subject_token, history=None, selected_customer_id=None):
         if self.kind == "payments":
@@ -70,6 +79,7 @@ class LiteAgent(SkillAgent):
             origin = self.source_names.get(key, "unknown")
             reason = self.journal.policy.receive(self.identity, origin)
             await self.journal.record("K1", self.identity, origin, reason)
+            self.trace.bind(data[key], len(self.journal.events) - 1)
             if reason != "allow":
                 raise HTTPException(403, "Источник недоступен для этого агента")
         return data

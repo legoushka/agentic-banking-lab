@@ -30,6 +30,7 @@ async def demo(scenario):
     from services.common.llm import capture_prompts
 
     from .assistant import IDENTITIES, LiteAgent
+    from .flows import capture_flows
     from .policy import SOURCES
     from .runtime import worker
 
@@ -40,6 +41,8 @@ async def demo(scenario):
         turns = []
         capture = os.getenv("LITE_CAPTURE_REASONING") == "1"
         export = os.getenv("LITE_CAPTURE_PROMPTS") == "1" and info["model"] == "real"
+        flows = os.getenv("LITE_CAPTURE_FLOWS") == "1"
+        info["capture_flows"] = flows
         info["capture_reasoning"] = capture
         info["capture_prompts"] = export
         info["skills"] = [
@@ -52,8 +55,13 @@ async def demo(scenario):
             for name, identity in IDENTITIES.items()
         ]
         for i, message in enumerate(SCENARIOS[scenario], 1):
-            with capture_prompts(export) as calls:
+            with (
+                capture_prompts(export, reasoning=capture) as calls,
+                capture_flows(flows) as tools,
+            ):
                 turn = await assistant.chat(user, f"session-{i}", message, capture=capture)
+            if flows:
+                turn["tools"] = tools
             if export:
                 turn["calls"] = calls
             turns.append(turn)

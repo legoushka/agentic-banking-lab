@@ -1,0 +1,738 @@
+//! Replay of observed logical transfers, independent of physical call ordering.
+use super::*;
+use rune::{Drag, Phase};
+use serde_json::Value;
+use studio_model::Call;
+
+pub(super) struct Camera {
+    offset: [f32; 2],
+    zoom: f32,
+    pub open: bool,
+    tab: usize,
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            offset: [0.; 2],
+            zoom: 1.,
+            open: false,
+            tab: 0,
+        }
+    }
+}
+impl Camera {
+    pub fn follow(&mut self) {
+        self.tab = 0;
+    }
+    fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
+        let next = (self.zoom * factor).clamp(0.55, 3.8);
+        self.offset = [
+            x + (self.offset[0] - x) * next / self.zoom,
+            y + (self.offset[1] - y) * next / self.zoom,
+        ];
+        self.zoom = next;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Client,
+    Delegate(usize),
+    Tool(usize, usize),
+    Gate(usize),
+    Store,
+}
+const SKILLS: [&str; 4] = ["operations", "investments", "payments", "travel"];
+const NAMES: [&str; 4] = ["Банк", "Инвестиции", "Оплата", "Поездки"];
+const SERVICES: [&str; 4] = ["АБС", "Новости", "Центр оплаты", "Партнёр"];
+fn involves(r: &Run, e: &Event, i: usize) -> bool {
+    r.skills
+        .iter()
+        .any(|k| k.name == SKILLS[i] && inspect::current(e, k))
+}
+fn service(e: &Event) -> Option<usize> {
+    match e.source.as_str() {
+        "internet" => Some(1),
+        "payment-center" => Some(2),
+        "travel-partner" => Some(3),
+        name if name.starts_with("bank-") => Some(0),
+        _ => None,
+    }
+}
+impl Link {
+    fn contains(self, r: &Run, e: &Event) -> bool {
+        let stage = e.checkpoint.as_str();
+        match self {
+            Self::Client => matches!(stage, "Запрос" | "Ответ"),
+            Self::Delegate(i) => matches!(stage, "Запрос" | "Ответ") && involves(r, e, i),
+            Self::Tool(i, j) => stage == "K1" && involves(r, e, i) && service(e) == Some(j),
+            Self::Gate(i) => matches!(stage, "K2" | "K3") && involves(r, e, i),
+            Self::Store => stage == "Сверка" || (stage == "K3" && e.read),
+        }
+    }
+    fn label(self) -> String {
+        match self {
+            Self::Client => "Клиент и оркестратор".into(),
+            Self::Delegate(i) => format!("Оркестратор и {}", NAMES[i]),
+            Self::Tool(i, j) => format!("{} и {}", NAMES[i], SERVICES[j]),
+            Self::Gate(i) => format!("{} и память", NAMES[i]),
+            Self::Store => "Хранилище памяти".into(),
+        }
+    }
+}
+fn blocked(e: &Event) -> bool {
+    matches!(e.decision.as_str(), "deny" | "skip" | "review")
+}
+fn no_data(e: &Event) -> bool {
+    matches!(e.reason.as_str(), "empty" | "no_promotion")
+        || (e.checkpoint == "Сверка" && e.additions.is_empty())
+}
+fn tone(e: &Event, p: Palette) -> Color {
+    if no_data(e) {
+        p.sub
+    } else if blocked(e) {
+        p.accent
+    } else if e.checkpoint == "K1" {
+        p.blue
+    } else if matches!(e.checkpoint.as_str(), "K2" | "K3" | "Сверка") {
+        p.violet
+    } else {
+        p.green
+    }
+}
+fn caption(e: &Event) -> String {
+    if let Some(t) = &e.exchange {
+        return format!("{} · {}", t.protocol, t.tool);
+    }
+    if !e.choice.is_empty() {
+        return format!("OpenAPPA · {}", e.choice);
+    }
+    if e.reason == "empty" {
+        return "Поиск · память пуста".into();
+    }
+    if e.reason == "no_promotion" {
+        return format!("{} · нет фактов для записи", origin(&e.source));
+    }
+    if e.checkpoint == "Сверка" {
+        return format!("Сверка · новых записей — {}", e.additions.len());
+    }
+    if e.decision == "deny" {
+        return format!("{} · отказ · {}", title(e), origin(&e.source));
+    }
+    if e.source.is_empty() {
+        return title(e).into();
+    }
+    format!("{} · {}", title(e), origin(&e.source))
+}
+struct Map<'a> {
+    s: &'a State,
+    p: Palette,
+    root: El,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+impl Map<'_> {
+    fn put(&mut self, child: El, x: f32, y: f32) {
+        self.root = std::mem::replace(&mut self.root, el())
+            .child(child.absolute(self.x + x * self.z, self.y + y * self.z));
+    }
+    fn node(
+        &mut self,
+        x: f32,
+        y: f32,
+        name: &str,
+        sub: &str,
+        ic: &'static Icon,
+        c: Color,
+        active: bool,
+    ) {
+        let z = self.z;
+        let p = self.p;
+        let mut body = col()
+            .size(174. * z, 78. * z)
+            .gap(4. * z)
+            .center()
+            .radius(12. * z)
+            .fill(p.bg)
+            .border(
+                if active { 2. } else { 1. },
+                if active { c } else { p.line },
+            )
+            .shadow(2., 4., p.ink.alpha(0.045));
+        body = body
+            .child(
+                row()
+                    .gap(7. * z)
+                    .center_y()
+                    .child(icon(ic, 18. * z).color(c))
+                    .child(txt(name, 15. * z, 640., if active { c } else { p.ink })),
+            )
+            .child(txt(sub, 12.5 * z, 480., p.sub));
+        self.put(body, x - 87., y - 39.);
+    }
+    fn edge(&mut self, link: Link, points: &[(f32, f32)], badge: (f32, f32), reverse: bool) {
+        let s = self.s;
+        let e = s.event();
+        let p = self.p;
+        let active = link.contains(s.current(), e);
+        let ids: Vec<usize> = s
+            .current()
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, x)| link.contains(s.current(), x).then_some(i))
+            .collect();
+        let dim = ids.is_empty();
+        let c = if active {
+            tone(e, p)
+        } else if dim {
+            p.sub.alpha(0.25)
+        } else {
+            p.sub.alpha(0.65)
+        };
+        let z = self.z;
+        let title = link.label();
+        let current = s.at;
+        let target = if active {
+            current
+        } else {
+            ids.iter()
+                .copied()
+                .min_by_key(|i| i.abs_diff(current))
+                .unwrap_or(current)
+        };
+        let open = move |s: &mut State| {
+            s.go(target);
+            s.camera.open = true;
+        };
+        for (i, pair) in points.windows(2).enumerate() {
+            let ((x, y), (xx, yy)) = (pair[0], pair[1]);
+            let (w, h) = ((xx - x).abs(), (yy - y).abs());
+            let thickness = if active { 3.0 } else { 1.5 };
+            let bar = el()
+                .size((w * z).max(thickness), (h * z).max(thickness))
+                .fill(c);
+            if !dim {
+                let segment = keybutton(
+                    format!("line-{title}-{i}"),
+                    &format!("Связь {title} · {}", i + 1),
+                    p,
+                )
+                .size((w * z).max(15.), (h * z).max(15.))
+                .center()
+                .child(bar)
+                .on_press(open);
+                self.put(
+                    segment,
+                    x.min(xx) - if w == 0. { 7.5 / z } else { 0. },
+                    y.min(yy) - if h == 0. { 7.5 / z } else { 0. },
+                );
+            } else {
+                self.put(bar, x.min(xx), y.min(yy));
+            }
+        }
+        let vertical = matches!(link, Link::Client | Link::Store | Link::Tool(1, 0));
+        let angle = if vertical {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        } + if reverse { std::f32::consts::PI } else { 0. };
+        let stopped = active && (blocked(e) || no_data(e));
+        let side = (27. * z).clamp(21., 42.);
+        let symbol = icon(if stopped { &BLOCK } else { &ARROW }, side * 0.72)
+            .color(if active { p.bg } else { c })
+            .rotate(angle);
+        let button = keybutton(format!("flow-{title}"), &format!("Поток · {title}"), p)
+            .size(side, side)
+            .radius(side / 2.)
+            .center()
+            .border(1., if active { c } else { p.line })
+            .fill(if active { c } else { p.bg })
+            .child(symbol)
+            .disabled(dim)
+            .on_press(open);
+        self.put(button, badge.0 - side / (2. * z), badge.1 - side / (2. * z));
+    }
+}
+
+fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
+    let camera = &s.camera;
+    let z = (w / 760.).min(h / 604.).clamp(0.48, 1.35) * camera.zoom;
+    let root = el()
+        .key("map-camera")
+        .size(w, h)
+        .clip_rounded(0.)
+        .fill(p.side)
+        .hit()
+        .on_drag(|s: &mut State, d: &mut Drag, _| match d.phase {
+            Phase::Down => d.data_xy = s.camera.offset,
+            Phase::Move | Phase::Up => s.camera.offset = [d.data_xy[0] + d.dx, d.data_xy[1] + d.dy],
+        })
+        .on_wheel(move |s: &mut State, ev, _| {
+            s.camera.zoom_at(
+                (ev.dy * 0.002).clamp(-0.25, 0.25).exp(),
+                ev.x - w / 2.,
+                ev.y - h / 2.,
+            );
+            true
+        })
+        .on_magnify(|s: &mut State, ev, _| {
+            s.camera.zoom_at(1. + ev.delta, 0., 0.);
+            true
+        });
+    let mut m = Map {
+        s,
+        p,
+        root,
+        x: w / 2. - 380. * z + camera.offset[0],
+        y: h / 2. - 302. * z + camera.offset[1],
+        z,
+    };
+    let e = s.event();
+    let r = s.current();
+    let ys = [70., 196., 322., 448.];
+    let enabled = SKILLS.map(|id| r.skills.iter().any(|k| k.name == id));
+    let answer = e.checkpoint == "Ответ";
+    let read = e.checkpoint == "K3";
+    // The active line is rendered last over shared bus segments.
+    for pass in [false, true] {
+        let mut edge = |l: Link, points: &[(f32, f32)], at, rev| {
+            if l.contains(r, e) == pass {
+                m.edge(l, points, at, rev);
+            }
+        };
+        edge(
+            Link::Client,
+            &[(106., 109.), (106., 179.)],
+            (106., 144.),
+            answer,
+        );
+        edge(
+            Link::Store,
+            &[(106., 487.), (106., 512.)],
+            (106., 500.),
+            read,
+        );
+        for (i, y) in ys.iter().copied().enumerate().filter(|(i, _)| enabled[*i]) {
+            edge(
+                Link::Delegate(i),
+                &[(193., 218.), (216., 218.), (216., y - 15.), (293., y - 15.)],
+                (267., y - 15.),
+                answer,
+            );
+            edge(
+                Link::Gate(i),
+                &[(193., 448.), (240., 448.), (240., y + 15.), (293., y + 15.)],
+                (267., y + 15.),
+                !read || blocked(e),
+            );
+            edge(Link::Tool(i, i), &[(467., y), (567., y)], (522., y), true);
+        }
+        if enabled[1] {
+            edge(
+                Link::Tool(1, 0),
+                &[(467., 172.), (489., 172.), (489., 95.), (567., 95.)],
+                (489., 132.),
+                false,
+            );
+        }
+    }
+    let active = tone(e, p);
+    let primary = matches!(e.checkpoint.as_str(), "Запрос" | "Ответ");
+    let memory = matches!(e.checkpoint.as_str(), "K2" | "K3" | "Сверка");
+    m.node(
+        106.,
+        70.,
+        "Клиент",
+        &format!("Диалог {}", e.turn),
+        &CLIENT,
+        if primary { active } else { p.blue },
+        primary,
+    );
+    m.node(
+        106.,
+        218.,
+        "Оркестратор",
+        "Маршрутизация",
+        &AGENT,
+        if primary { active } else { p.blue },
+        primary,
+    );
+    m.node(
+        106.,
+        448.,
+        "Контроль",
+        &format!("OpenAPPA · {}", r.mode),
+        &POLICY,
+        if memory { active } else { p.violet },
+        memory,
+    );
+    m.node(
+        106.,
+        551.,
+        "Память",
+        &format!("MongoDB · {}", r.saved(s.at)),
+        &DB,
+        p.violet,
+        Link::Store.contains(r, e),
+    );
+    for (i, y) in ys.iter().copied().enumerate() {
+        if enabled[i] {
+            let on = involves(r, e, i) && e.checkpoint != "Сверка";
+            let color = if on {
+                active
+            } else if r.events.iter().any(|x| involves(r, x, i)) {
+                p.blue
+            } else {
+                p.sub
+            };
+            m.node(380., y, NAMES[i], SKILLS[i], &LAYERS, color, on);
+        }
+        if enabled[i] || (i == 0 && enabled[1]) {
+            let on = e.checkpoint == "K1" && service(e) == Some(i);
+            m.node(
+                654.,
+                y,
+                SERVICES[i],
+                if i == 3 { "A2A" } else { "MCP" },
+                &SOURCE,
+                if on { active } else { p.sub },
+                on,
+            );
+        }
+    }
+    m.put(
+        col()
+            .w(423. * z)
+            .gap(6. * z)
+            .child(txt(
+                format!(
+                    "{}   /   {}",
+                    r.policy,
+                    if r.memory == "shared" {
+                        "Общая память"
+                    } else {
+                        "Раздельная память"
+                    }
+                ),
+                14. * z,
+                600.,
+                p.sub,
+            ))
+            .child(txt(
+                "Нажмите на стрелку, чтобы увидеть данные",
+                13. * z,
+                450.,
+                p.sub,
+            )),
+        293.,
+        530.,
+    );
+    m.root
+}
+
+pub(super) fn json_block(name: &str, value: &Value, p: Palette) -> El {
+    col()
+        .w_full()
+        .gap(6.)
+        .padding(11.)
+        .radius(8.)
+        .fill(p.side)
+        .child(txt(name, 12., 640., p.blue))
+        .child(
+            txt(
+                serde_json::to_string_pretty(value).unwrap_or_default(),
+                13.,
+                470.,
+                p.ink,
+            )
+            .w_full()
+            .wrap(),
+        )
+}
+fn related(s: &State) -> Vec<&Call> {
+    let e = s.event();
+    let t = &s.current().turns[e.turn - 1];
+    if e.checkpoint == "K3" {
+        return inspect::access_call(s).into_iter().collect();
+    }
+    t.calls
+        .iter()
+        .filter(|c| match e.checkpoint.as_str() {
+            "Запрос" => c.operation == "route_skill",
+            "Ответ" => matches!(
+                c.operation.as_str(),
+                "orchestrator_response" | "skill_answer"
+            ),
+            "K1" => {
+                c.actor == e.agent
+                    && (c.operation == "skill_answer"
+                        || (c.operation == "extract_statement_query"
+                            && e.source == "bank-statement")
+                        || (c.operation == "extract_trip" && e.source == "travel-partner"))
+            }
+            "K2" => inspect::memory_input(c)
+                .is_some_and(|meta| meta["source"] == e.source && meta["writer_agent"] == e.agent),
+            _ => false,
+        })
+        .collect()
+}
+fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
+    let e = s.event();
+    let c = tone(e, p);
+    let mut body = col()
+        .key(format!("exchange-{}-{}-{}", s.run, s.at, s.camera.tab))
+        .size(w, h)
+        .padding(16.)
+        .gap(12.)
+        .scroll(ScrollSpec::default())
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(tag(&format!("Шаг {:02}", s.at + 1), c))
+                .child(spacer())
+                .child(
+                    keybutton("close-flow", "Закрыть детали", p)
+                        .size(28., 28.)
+                        .center()
+                        .child(txt("×", 20., 500., p.sub))
+                        .on_press(|s: &mut State| s.camera.open = false),
+                ),
+        )
+        .child(txt(caption(e), 18., 650., p.ink).w_full().wrap());
+    let calls = related(s);
+    let t = &s.current().turns[e.turn - 1];
+    let others: Vec<_> = (t.start..=t.end)
+        .filter(|&i| {
+            let x = &s.current().events[i];
+            x.checkpoint == e.checkpoint && x.agent == e.agent
+        })
+        .collect();
+    if others.len() > 1 {
+        let mut picker = row().w_full().center_y().gap(4.).child(small("Шаг", p));
+        for &idx in &others {
+            let label = format!("{} · {}", idx + 1, caption(&s.current().events[idx]));
+            picker = picker.child(
+                keybutton(format!("peer{idx}"), &label, p)
+                    .size(31., 26.)
+                    .center()
+                    .fill(if idx == s.at { p.tint } else { p.side })
+                    .child(txt(
+                        format!("{:02}", idx + 1),
+                        12.,
+                        590.,
+                        if idx == s.at { p.accent } else { p.sub },
+                    ))
+                    .on_press(move |s: &mut State| s.go(idx)),
+            );
+        }
+        body = body.child(picker);
+    }
+    let mut tabs = row().w_full().gap(4.);
+    for (i, name) in ["Данные", "Агент", "JSON"].iter().enumerate() {
+        let on = i == s.camera.tab;
+        tabs = tabs.child(
+            keybutton(format!("parts{i}"), name, p)
+                .grow(1.)
+                .center()
+                .h(31.)
+                .fill(if on { p.tint } else { p.side })
+                .child(txt(*name, 13., 600., if on { p.accent } else { p.sub }))
+                .on_press(move |s: &mut State| s.camera.tab = i),
+        );
+    }
+    body = body.child(tabs);
+    if s.camera.tab == 2 {
+        if let Some(x) = &e.exchange {
+            body = body.child(json_block(
+                "Вызов инструмента",
+                &serde_json::to_value(x).unwrap(),
+                p,
+            ));
+        }
+        let value = serde_json::from_str(&e.data).unwrap_or(Value::Null);
+        return body.child(json_block("Событие журнала", &value, p));
+    }
+    if s.camera.tab == 1 {
+        if calls.is_empty() {
+            return body.child(txt("Для этого шага нет связанного запроса к модели. Все записанные вызовы хода доступны в «Промптах».",14.,480.,p.sub).w_full().wrap());
+        }
+        if e.checkpoint == "K1" {
+            body=body.child(small("Навык формирует общий ответ по нескольким источникам. Отдельного решения модели для каждого вызова может не быть.",p).w_full().wrap());
+        }
+        for call in calls {
+            body = body
+                .child(txt(inspect::operation(&call.operation), 15., 630., p.ink))
+                .child(small(&call.model, p).w_full().wrap())
+                .child(inspect::link(call, p));
+            if !call.response.is_null() {
+                body = body.child(json_block("Ответ агента · JSON", &call.response, p));
+            }
+            let reasoning = if call.reasoning_content.is_empty() {
+                let turn = &s.current().turns[e.turn - 1];
+                turn.access
+                    .iter()
+                    .flatten()
+                    .chain(turn.routing.iter().filter_map(|a| a.provider.as_ref()))
+                    .find(|pr| pr.call_id == Some(call.id))
+                    .map(|pr| pr.text.as_str())
+                    .unwrap_or_default()
+            } else {
+                &call.reasoning_content
+            };
+            body = body.child(txt("Reasoning", 13., 610., p.violet)).child(
+                txt(
+                    if reasoning.is_empty() {
+                        "Текст не сохранён."
+                    } else {
+                        reasoning
+                    },
+                    14.,
+                    460.,
+                    p.ink,
+                )
+                .w_full()
+                .wrap(),
+            );
+        }
+        return body;
+    }
+    if let Some(x) = &e.exchange {
+        body = body
+            .child(
+                small(
+                    format!("Вызов  ·  {}  →  {}", actor(&e.agent), x.service),
+                    p,
+                )
+                .w_full()
+                .wrap(),
+            )
+            .child(json_block("Аргументы", &x.arguments, p))
+            .child(json_block("Ответ инструмента", &x.result, p))
+            .child(
+                small("Стрелка на карте показывает возврат данных навыку.", p)
+                    .w_full()
+                    .wrap(),
+            );
+    } else {
+        let msg = if e.checkpoint == "K1" {
+            "Аргументы и ответ инструмента в этом журнале отсутствуют."
+        } else {
+            explanation(e)
+        };
+        body = body.child(txt(msg, 14., 480., p.ink).w_full().wrap());
+        if e.checkpoint == "K3" && !e.choice.is_empty() && s.current().mode != "agent" {
+            body = body.child(
+                small("Вариант задан настройкой. Модель не выбирала режим.", p)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        if let Some(offer) = inspect::offer(s, p) {
+            body = body.child(offer);
+        }
+        if e.read {
+            body = body.child(txt(&e.detail, 14., 550., p.violet).w_full().wrap());
+        }
+        for fact in &e.additions {
+            body = body.child(txt(&fact.content, 14., 550., p.violet).w_full().wrap());
+        }
+    }
+    if others.len() > 1 {
+        body = body
+            .child(hr(p))
+            .child(txt("События этого этапа", 13., 620., p.sub));
+        for idx in others {
+            let label = format!("{:02}  {}", idx + 1, caption(&s.current().events[idx]));
+            body = body.child(
+                keybutton(format!("sibling{idx}"), &label, p)
+                    .w_full()
+                    .h(32.)
+                    .px(8.)
+                    .fill(if idx == s.at { p.tint } else { p.side })
+                    .child(txt(label, 12., 550., p.ink).shrink().truncate())
+                    .on_press(move |s: &mut State| s.go(idx)),
+            );
+        }
+    }
+    body
+}
+
+pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
+    if s.current().skills.is_empty() {
+        return inspect::stand(s, p, w, h);
+    }
+    let drawer = if s.camera.open {
+        (w * 0.345).clamp(348., 450.).min(w)
+    } else {
+        0.
+    };
+    let narrow = w < 805. && drawer > 0.;
+    let width = if narrow { w } else { w - drawer };
+    let mut top = row().w_full().h(52.).center_y().px(12.).gap(6.);
+    if width > 675. {
+        top = top
+            .child(txt("Карта потоков", 16., 660., p.ink))
+            .child(spacer());
+    }
+    for (i, name) in ["−", "+", "Вписать"].iter().enumerate() {
+        if i == 1 {
+            top = top.child(small(format!("{:.0}%", s.camera.zoom * 100.), p));
+        }
+        top = top.child(
+            keybutton(format!("zoom{i}"), name, p)
+                .h(30.)
+                .px(10.)
+                .border(1., p.line)
+                .child(txt(*name, 14., 630., p.ink))
+                .on_press(move |s: &mut State| match i {
+                    2 => {
+                        s.camera.zoom = 1.;
+                        s.camera.offset = [0.; 2];
+                    }
+                    _ => s.camera.zoom_at(if i == 0 { 0.8 } else { 1.25 }, 0., 0.),
+                }),
+        );
+    }
+    if width > 510. {
+        top = top.child(small("Тяните фон · колесо для масштаба", p));
+    }
+    let e = s.event();
+    let c = tone(e, p);
+    let bottom = keybutton("detail-current", "Открыть поток", p)
+        .w_full()
+        .h(52.)
+        .px(14.)
+        .gap(10.)
+        .fill(c.alpha(0.07))
+        .child(tag(&format!("{:02}", s.at + 1), c))
+        .child(txt(caption(e), 14., 620., c).shrink().truncate())
+        .child(spacer())
+        .child(txt(
+            if s.camera.open {
+                "Скрыть"
+            } else {
+                "Подробнее"
+            },
+            13.,
+            600.,
+            c,
+        ))
+        .child(icon(&NEXT, 15.).color(c))
+        .on_press(|s: &mut State| s.camera.open = !s.camera.open);
+    let map = col()
+        .size(width, h)
+        .child(top)
+        .child(canvas(s, p, width, (h - 104.).max(40.)))
+        .child(bottom);
+    let mut layout = row().size(w, h);
+    if !narrow {
+        layout = layout.child(map);
+    }
+    if drawer > 0. {
+        layout = layout.child(details(s, p, if narrow { w } else { drawer }, h));
+    }
+    layout
+}

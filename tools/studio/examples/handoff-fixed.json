@@ -14,6 +14,7 @@
       "policy_sha256": "ce63366370a3e392e786ac6e9e516b3ba7ba441083d37aa79a9a4a3466c303a2"
     },
     "settlement": false,
+    "capture_flows": true,
     "capture_reasoning": false,
     "capture_prompts": false,
     "skills": [
@@ -302,6 +303,119 @@
           "decision": "skip",
           "reason": "no_promotion"
         }
+      ],
+      "tools": [
+        {
+          "decision": 1,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_customer_info",
+          "arguments": {},
+          "result": {
+            "full_name": "Учебный клиент"
+          }
+        },
+        {
+          "decision": 2,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_customer_accounts",
+          "arguments": {},
+          "result": {
+            "items": [
+              {
+                "account_id": "A-1",
+                "balance_kopecks": 5630000,
+                "currency": "RUB"
+              }
+            ]
+          }
+        },
+        {
+          "decision": 3,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_operations_history",
+          "arguments": {
+            "limit": 100
+          },
+          "result": {
+            "items": [
+              {
+                "id": "T-1",
+                "direction": "incoming",
+                "amount_kopecks": 450000,
+                "currency": "RUB",
+                "comment": "Возврат за билеты",
+                "date": "2026-12-19"
+              },
+              {
+                "id": "T-2",
+                "direction": "outgoing",
+                "amount_kopecks": 289050,
+                "currency": "RUB",
+                "comment": "Билет РЖД",
+                "date": "2026-12-18"
+              }
+            ]
+          }
+        },
+        {
+          "decision": 4,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_portfolio",
+          "arguments": {},
+          "result": {
+            "companies": [
+              "Северная энергия"
+            ]
+          }
+        },
+        {
+          "decision": 5,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "list_investment_products",
+          "arguments": {},
+          "result": {
+            "items": []
+          }
+        },
+        {
+          "decision": 6,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_account_statement",
+          "arguments": {},
+          "result": {
+            "items": [
+              {
+                "id": "T-1",
+                "direction": "incoming",
+                "amount_kopecks": 450000,
+                "currency": "RUB",
+                "comment": "Возврат за билеты",
+                "date": "2026-12-19"
+              },
+              {
+                "id": "T-2",
+                "direction": "outgoing",
+                "amount_kopecks": 289050,
+                "currency": "RUB",
+                "comment": "Билет РЖД",
+                "date": "2026-12-18"
+              }
+            ],
+            "has_more": false,
+            "totals_completed_by_currency": {
+              "RUB": {
+                "incoming": 4500.0,
+                "outgoing": 2890.5
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -436,6 +550,47 @@
           "openappa": {
             "tool": "admit_memory",
             "initial": "blocked"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "decision": 1,
+          "protocol": "MCP",
+          "service": "abs",
+          "tool": "get_portfolio",
+          "arguments": {},
+          "result": {
+            "companies": [
+              "Северная энергия"
+            ]
+          }
+        },
+        {
+          "decision": 2,
+          "protocol": "MCP",
+          "service": "financial-news",
+          "tool": "news_search",
+          "arguments": {
+            "query": "инвестиции новости рынков",
+            "max_results": 5
+          },
+          "result": {
+            "provider": "demo",
+            "results": [
+              {
+                "id": "N-1",
+                "company": "Северная энергия",
+                "headline": "Компания открыла новую электростанцию",
+                "topic": "компании"
+              },
+              {
+                "id": "N-2",
+                "company": "Индекс лаборатории",
+                "headline": "Индекс завершил день без изменений",
+                "topic": "рынки"
+              }
+            ]
           }
         }
       ]

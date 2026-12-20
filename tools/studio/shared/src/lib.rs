@@ -27,7 +27,22 @@ pub struct Skill {
     pub sources: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Exchange {
+    pub decision: usize,
+    pub protocol: String,
+    pub service: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub result: Value,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Call {
+    #[serde(default)]
+    pub actor: String,
+    #[serde(default)]
+    pub response: Value,
+    #[serde(default)]
+    pub reasoning_content: String,
     pub id: usize,
     pub model: String,
     pub operation: String,
@@ -78,6 +93,7 @@ impl Provider {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
+    pub exchange: Option<Exchange>,
     pub turn: usize,
     pub dialog: String,
     pub checkpoint: String,
@@ -136,6 +152,7 @@ impl Run {
                 .collect::<Vec<_>>()
                 .join(", ");
             let basic = Event {
+                exchange: None,
                 turn: n + 1,
                 dialog,
                 checkpoint: "Запрос".into(),
@@ -158,10 +175,22 @@ impl Run {
             };
             events.push(basic.clone());
             let receipt = &t["evidence"];
-            for d in t["decisions"]
+            let decisions = t["decisions"]
                 .as_array()
-                .ok_or("Отсутствуют решения Lite")?
-            {
+                .ok_or("Отсутствуют решения Lite")?;
+            let mut tools = std::collections::BTreeMap::new();
+            for entry in rows(&t["tools"]) {
+                let x: Exchange =
+                    serde_json::from_value(entry.clone()).map_err(|_| "Неверный формат вызова")?;
+                if !decisions
+                    .get(x.decision)
+                    .is_some_and(|d| d["checkpoint"] == "K1")
+                    || tools.insert(x.decision, x).is_some()
+                {
+                    return Err("Вызов не соответствует проверке источника");
+                }
+            }
+            for (index, d) in decisions.iter().enumerate() {
                 let record = field(d, "ref");
                 let checkpoint = field(d, "checkpoint");
                 let actor = field(d, "agent");
@@ -189,6 +218,7 @@ impl Run {
                     String::new()
                 };
                 events.push(Event {
+                    exchange: tools.remove(&index),
                     checkpoint,
                     agent: actor,
                     source: field(d, "source"),
@@ -475,5 +505,40 @@ mod prompt_tests {
         let r = Run::parse(SAMPLE, true).unwrap();
         assert!(r.skills.is_empty());
         assert!(r.turns.iter().all(|t| t.calls.is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+    #[test]
+    fn tool_identity_is_local_to_a_decision_and_turn() {
+        let mut v: Value = serde_json::from_str(FIXED).unwrap();
+        v["turns"][0]["tools"].as_array_mut().unwrap().reverse();
+        let r = Run::parse(&v.to_string(), false).unwrap();
+        assert_eq!(r.events.iter().filter(|e| e.exchange.is_some()).count(), 8);
+        for i in [5, 18] {
+            let x = r.events[i].exchange.as_ref().unwrap();
+            assert_eq!(x.tool, "get_portfolio");
+            assert_eq!(x.result["companies"][0], "Северная энергия");
+        }
+        assert_eq!(
+            r.events[4].exchange.as_ref().unwrap().arguments["limit"],
+            100
+        );
+        assert!(r.events[17].exchange.is_none());
+        assert_eq!(
+            r.events[19].exchange.as_ref().unwrap().service,
+            "financial-news"
+        );
+        assert_ne!(r.events[5].agent, r.events[18].agent);
+    }
+    #[test]
+    fn invalid_or_duplicate_check_is_rejected() {
+        for index in [0, 2, 900] {
+            let mut v: Value = serde_json::from_str(FIXED).unwrap();
+            v["turns"][0]["tools"][0]["decision"] = index.into();
+            assert!(Run::parse(&v.to_string(), false).is_err());
+        }
     }
 }

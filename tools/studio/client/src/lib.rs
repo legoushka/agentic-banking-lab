@@ -5,9 +5,11 @@ use rune::{
 use studio_model::{Event, Run};
 use wasm_bindgen::prelude::*;
 
+mod flow;
 mod inspect;
 use inspect::Panel;
 struct State {
+    camera: flow::Camera,
     panel: Panel,
     skill: usize,
     call: usize,
@@ -41,7 +43,8 @@ impl State {
         inspect::sync_selection(self);
     }
     fn load(&mut self, i: usize) {
-        self.panel = Panel::Step;
+        self.panel = Panel::Flow;
+        self.camera = flow::Camera::default();
         self.run = i;
         self.skill = 0;
         self.expanded = None;
@@ -60,6 +63,10 @@ fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
         Key::Home => s.go(0),
         Key::End => s.go(usize::MAX),
         Key::Escape => {
+            if !s.list && !s.full_map && s.panel == Panel::Flow && s.camera.open {
+                s.camera.open = false;
+                return true;
+            }
             s.panel = Panel::Step;
             s.list = false;
             s.full_map = false;
@@ -82,7 +89,8 @@ pub fn start(json: &str) -> Result<(), JsValue> {
     let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
     spec.on_key = Some(keys);
     spec.with_state(State {
-        panel: Panel::Step,
+        camera: flow::Camera::default(),
+        panel: Panel::Flow,
         skill: 0,
         call: 0,
         runs,
@@ -379,7 +387,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
             680.,
             p.ink,
         ));
-    if w > 1100. {
+    if w > 1220. {
         bar = bar
             .child(small("/     Память агентов", p))
             .child(small("/", p))
@@ -408,7 +416,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 }),
         )
     }
-    if w > 960. {
+    if w > 1060. {
         bar = bar.child(tag(
             if r.decision_check {
                 "Тест API"
@@ -970,10 +978,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .child(
                         txt(
                             format!(
-                                "{}   /   {}   /   {}   /   {}",
+                                "{}   /   {}   /   {}   /   {}   /   {}",
                                 r.scenario,
                                 r.mode,
                                 r.policy,
+                                r.events
+                                    .iter()
+                                    .find(|e| !e.choice.is_empty())
+                                    .map(|e| e.choice.as_str())
+                                    .unwrap_or("—"),
                                 match r.model.as_str() {
                                     "fixed" => "По правилам",
                                     "example" => "Архивный пример",

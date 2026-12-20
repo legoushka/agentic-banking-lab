@@ -34,15 +34,30 @@ _capture: ContextVar[tuple[bool, dict] | None] = ContextVar("provider_output", d
 _calls: ContextVar[list | None] = ContextVar("batch_prompts", default=None)
 
 
+_reasoning = ContextVar("batch_reasoning", default=False)
+_actor = ContextVar("batch_actor", default="")
+
+
 @contextmanager
-def capture_prompts(enabled: bool):
+def call_actor(identity: str):
+    token = _actor.set(identity)
+    try:
+        yield
+    finally:
+        _actor.reset(token)
+
+
+@contextmanager
+def capture_prompts(enabled: bool, *, reasoning=False):
     """Private, per-turn export of validated calls in completion order."""
     calls = []
     token = _calls.set(calls if enabled else None)
+    reason_token = _reasoning.set(reasoning)
     try:
         yield calls
     finally:
         _calls.reset(token)
+        _reasoning.reset(reason_token)
 
 
 @contextmanager
@@ -266,14 +281,28 @@ class LLMClient:
                 calls = _calls.get()
                 if calls is not None:
                     call_id = len(calls)
-                    calls.append({
-                        "id": call_id,
-                        "operation": operation,
-                        "component": self.component,
-                        "model": self.model,
-                        "attempt": format_attempt + 1,
-                        "messages": request["messages"],
-                    })
+                    calls.append(
+                        {
+                            "id": call_id,
+                            "operation": operation,
+                            "component": self.component,
+                            "model": self.model,
+                            "attempt": format_attempt + 1,
+                            "messages": request["messages"],
+                            "actor": _actor.get(),
+                            "response": json.loads(content),
+                            **(
+                                _provider_output(
+                                    response.choices[0].message,
+                                    usage,
+                                    self.model,
+                                    format_attempt + 1,
+                                )
+                                if _reasoning.get()
+                                else {}
+                            ),
+                        }
+                    )
                     if capture is not None:
                         capture[1]["call_id"] = call_id
                 if capture is not None and capture[0]:
