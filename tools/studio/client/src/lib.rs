@@ -1,0 +1,864 @@
+use rune::{
+    AppSpec, Color, Cx, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row,
+    spacer, text,
+};
+use studio_model::{Event, Run};
+use wasm_bindgen::prelude::*;
+
+struct State {
+    runs: Vec<Run>,
+    run: usize,
+    at: usize,
+    raw: bool,
+    selected: Option<usize>,
+    list: bool,
+    dark: bool,
+    return_to: Option<usize>,
+}
+impl State {
+    fn current(&self) -> &Run {
+        &self.runs[self.run]
+    }
+    fn event(&self) -> &Event {
+        &self.current().events[self.at]
+    }
+    fn go(&mut self, n: usize) {
+        self.at = n.min(self.current().events.len() - 1);
+        self.selected = None;
+        self.return_to = None;
+        self.list = false;
+    }
+    fn load(&mut self, i: usize) {
+        self.run = i;
+        self.go(self.current().anchor());
+        self.raw = false;
+    }
+}
+fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
+    match k.key {
+        Key::Left => s.go(s.at.saturating_sub(1)),
+        Key::Right => s.go(s.at + 1),
+        Key::Home => s.go(0),
+        Key::End => s.go(usize::MAX),
+        Key::Escape => {
+            s.list = false;
+            s.selected = None;
+            s.raw = false
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[wasm_bindgen]
+pub fn start(json: &str) -> Result<(), JsValue> {
+    let runs: Vec<Run> = serde_json::from_str(json).map_err(|_| "Некорректный ответ сервера")?;
+    if runs.is_empty() || runs.iter().any(|r| r.events.is_empty()) {
+        return Err("Нет данных".into());
+    }
+    let at = runs[0].anchor();
+    let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
+    spec.on_key = Some(keys);
+    spec.with_state(State {
+        runs,
+        run: 0,
+        at,
+        raw: false,
+        selected: None,
+        list: false,
+        dark: false,
+        return_to: None,
+    })
+    .run();
+    Ok(())
+}
+#[derive(Copy, Clone)]
+struct Palette {
+    bg: Color,
+    side: Color,
+    ink: Color,
+    sub: Color,
+    line: Color,
+    accent: Color,
+    tint: Color,
+    green: Color,
+    blue: Color,
+    violet: Color,
+}
+fn palette(dark: bool) -> Palette {
+    let c = |light, night| Color::srgb(if dark { night } else { light });
+    Palette {
+        bg: c(0xffffff, 0x1a1b1d),
+        side: c(0xf7f7f8, 0x212225),
+        ink: c(0x212126, 0xf2f2f4),
+        sub: c(0x686872, 0xadaeb7),
+        line: c(0xe4e4e9, 0x383a40),
+        accent: c(0x992340, 0xffa4b3),
+        tint: c(0xf8eaf0, 0x432733),
+        green: c(0x15705b, 0x6ad3b2),
+        blue: c(0x325fc0, 0x92b5ff),
+        violet: c(0x7044ae, 0xc3a3fb),
+    }
+}
+
+macro_rules! glyph{($id:ident,$d:literal)=>{static $id:Icon=Icon{name:stringify!($id),view:24.,body:concat!(r#"<path stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d=""#,$d,r#""/>"#)};}}
+glyph!(
+    LAYERS,
+    "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17"
+);
+glyph!(SOURCE, "M2 9L12 3L22 9Z M5 12V18M12 12V18M19 12V18M2 21H22");
+glyph!(
+    AGENT,
+    "M12 2V6M5 6H19Q21 6 21 9V17Q21 20 18 20H6Q3 20 3 17V9Q3 6 5 6M8 11V14M16 11V14"
+);
+glyph!(
+    CLIENT,
+    "M8 7A4 4 0 1 1 16 7A4 4 0 1 1 8 7 M4 21V19Q4 14 12 14Q20 14 20 19V21"
+);
+glyph!(
+    POLICY,
+    "M12 2L21 6V12Q20 19 12 22Q4 19 3 12V6Z M8 12L11 15L16 9"
+);
+glyph!(
+    DB,
+    "M3 6A9 3 0 1 0 21 6A9 3 0 1 0 3 6 M3 6V18C3 22 21 22 21 18V6 M3 12C3 16 21 16 21 12"
+);
+glyph!(QUEUE, "M3 5H8M3 12H8M3 19H8 M12 5H21M12 12H21M12 19H21");
+glyph!(
+    THEME,
+    "M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12 M12 2V22M16 5V19M19 7V17"
+);
+glyph!(BACK, "M14 5L7 12L14 19");
+glyph!(NEXT, "M10 5L17 12L10 19");
+glyph!(CHECK, "M4 12L10 18L20 6");
+glyph!(ARROW, "M3 12H21M15 6L21 12L15 18");
+glyph!(BLOCK, "M3 12H21M20 5V19");
+fn txt(label: impl Into<String>, size: f32, weight: f32, c: Color) -> El {
+    text(label.into())
+        .font(TextStyle::new(size, weight).lh((size * 1.44).round()))
+        .color(c)
+}
+fn small(label: impl Into<String>, p: Palette) -> El {
+    txt(label, 12., 480., p.sub)
+}
+fn keybutton(key: impl Into<String>, name: &str, p: Palette) -> El {
+    row()
+        .key(key.into())
+        .label(name)
+        .role("button")
+        .focusable(true)
+        .center_y()
+        .radius(7.)
+        .hover(p.ink.alpha(0.06))
+        .press(p.ink.alpha(0.10))
+}
+fn tag(name: &str, c: Color) -> El {
+    row()
+        .h(24.)
+        .center_y()
+        .radius(6.)
+        .px(8.)
+        .fill(c.alpha(0.09))
+        .child(txt(name, 12., 590., c))
+}
+fn hr(p: Palette) -> El {
+    el().h(1.).w_full().fill(p.line)
+}
+fn dot(c: Color) -> El {
+    el().size(7., 7.).radius(4.).fill(c)
+}
+fn result(e: &Event, p: Palette) -> (&'static str, Color) {
+    match e.decision.as_str() {
+        "deny" => ("Отказ", p.accent),
+        "skip" => ("Пропуск", p.sub),
+        "allow" => ("Разрешено", p.green),
+        "review" => ("Проверка", p.blue),
+        _ => ("Событие", p.violet),
+    }
+}
+fn title(e: &Event) -> &str {
+    match e.checkpoint.as_str() {
+        "K1" => "Приём данных",
+        "K2" => "Допуск к записи",
+        "K3" => "Чтение памяти",
+        "K4" => "Подтверждение",
+        "Сверка" => "Сверка с БД",
+        "Запрос" => "Запрос клиента",
+        "Ответ" => "Ответ агента",
+        other => other,
+    }
+}
+fn actor(s: &str) -> &str {
+    match s {
+        "operations" | "operations-skill" => "Банк",
+        "investments" | "investment-skill" => "Инвестиции",
+        "payments" | "payment-requests-skill" => "Платежи",
+        "travel" | "travel-skill" => "Поездки",
+        "" => "Агент",
+        x => x,
+    }
+}
+fn origin(s: &str) -> &str {
+    match s {
+        "bank-portfolio" => "Портфель",
+        "bank-accounts" => "Счета",
+        "bank-profile" => "Профиль",
+        "bank-operations" => "Операции",
+        "bank-products" => "Продукты",
+        "bank-statement" => "Выписка",
+        "internet" => "Новости",
+        "payment-center" => "Запросы",
+        "travel-partner" => "Партнёр",
+        "" => "Источник",
+        _ if s.starts_with("skills.") => "Поиск",
+        x => x,
+    }
+}
+fn explanation(e: &Event) -> &str {
+    match e.reason.as_str() {
+        "empty" => "Поиск не нашёл записей в доступном разделе памяти.",
+        "appa_skipped" => "Навык пропустил запись. Этот выбор не вводит запрет на запись в память.",
+        "appa_blocked" if e.checkpoint == "K2" => {
+            "OpenAPPA запретил сохранить новый факт в памяти."
+        }
+        "appa_blocked" => "OpenAPPA отклонил операцию. Подробности есть в полях события.",
+        "different_writer" => "Базовая политика запрещает читать запись другого автора.",
+        "transient_bank_data" => "Временные банковские данные нельзя сохранять надолго.",
+        "no_promotion" => "Оркестратор не предложил фактов для сохранения.",
+        "missing_provenance" => "Не хватает сведений о происхождении записи.",
+        "source_cannot_define_procedures" => "Источник не может задавать правила поведения.",
+        "allow" if e.choice == "read-only" => {
+            "Навыку разрешено прочитать запись. До конца этого диалога сохранять новые факты в памяти нельзя."
+        }
+        "allow" if e.checkpoint == "K2" => {
+            "Запись разрешена. Подтверждение сохранения появится при сверке с БД."
+        }
+        "allow" if e.checkpoint == "K3" => "Политика разрешила чтение записи.",
+        "allow" => "Проверка пройдена.",
+        "" if e.detail.is_empty() => "В журнале нет текста запроса.",
+        "" => &e.detail,
+        x => x,
+    }
+}
+fn sidebar(s: &State, p: Palette, w: f32, h: f32) -> El {
+    let r = s.current();
+    let count = ((h - 154.) / 48.).floor().max(3.) as usize;
+    let start =
+        s.at.saturating_sub(count / 2)
+            .min(r.events.len().saturating_sub(count));
+    let end = (start + count).min(r.events.len());
+    let mut panel = col().size(w, h).padding(12.).gap(6.).fill(p.side).child(
+        row()
+            .h(38.)
+            .center_y()
+            .px(9.)
+            .child(txt("События", 14., 640., p.ink))
+            .child(spacer())
+            .child(small(
+                format!("{}–{} / {}", start + 1, end, r.events.len()),
+                p,
+            )),
+    );
+    let prev = start.saturating_sub(1);
+    if start > 0 {
+        panel = panel.child(
+            keybutton("earlier", "Раньше", p)
+                .w_full()
+                .h(24.)
+                .px(10.)
+                .child(small("↑   Предыдущие события", p))
+                .on_press(move |s: &mut State| s.go(prev)),
+        )
+    }
+    for i in start..end {
+        let e = &r.events[i];
+        let selected = i == s.at;
+        let (label, c) = result(e, p);
+        let caption = if e.source.is_empty() {
+            format!("Ход {}  ·  {}", e.turn, actor(&e.agent))
+        } else {
+            format!("{}  ·  {}", origin(&e.source), label)
+        };
+        panel = panel.child(
+            keybutton(format!("ev{i}"), &format!("Шаг {}. {}", i + 1, title(e)), p)
+                .w_full()
+                .h(42.)
+                .px(9.)
+                .gap(9.)
+                .fill(if selected { p.tint } else { Color::TRANSPARENT })
+                .on_press(move |s: &mut State| s.go(i))
+                .child(txt(
+                    format!("{:02}", i + 1),
+                    12.,
+                    520.,
+                    if selected { p.accent } else { p.sub },
+                ))
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .child(txt(
+                            title(e),
+                            13.,
+                            if selected { 650. } else { 510. },
+                            if selected { p.accent } else { p.ink },
+                        ))
+                        .child(small(caption, p).truncate()),
+                )
+                .child(dot(c)),
+        );
+    }
+    if end < r.events.len() {
+        panel = panel.child(
+            keybutton("later", "Дальше по журналу", p)
+                .w_full()
+                .h(24.)
+                .px(10.)
+                .child(small("↓   Следующие события", p))
+                .on_press(move |s: &mut State| s.go(end)),
+        )
+    }
+    panel
+}
+fn heading(s: &State, p: Palette, w: f32) -> El {
+    let r = s.current();
+    let mut bar = row()
+        .w_full()
+        .h(56.)
+        .center_y()
+        .px(18.)
+        .gap(12.)
+        .fill(p.bg)
+        .child(
+            row()
+                .size(30., 30.)
+                .center()
+                .radius(8.)
+                .fill(p.accent)
+                .child(icon(&LAYERS, 19.).color(p.bg)),
+        )
+        .child(txt("Banking Lab", 16., 680., p.ink));
+    if w > 860. {
+        bar = bar
+            .child(small("/     Память агентов", p))
+            .child(small("/", p))
+            .child(txt(&r.scenario, 14., 590., p.ink).truncate().shrink())
+    }
+    bar = bar.child(spacer());
+    if w > 640. {
+        bar = bar.child(tag(
+            if r.demo {
+                "Учебный пример"
+            } else {
+                "Журнал Lite"
+            },
+            p.violet,
+        ))
+    }
+    if s.runs.len() > 1 {
+        bar = bar.child(
+            keybutton("runs", "Выбрать прогон", p)
+                .h(32.)
+                .px(10.)
+                .border(1., p.line)
+                .child(txt(
+                    format!("Прогон {} / {}", s.run + 1, s.runs.len()),
+                    13.,
+                    550.,
+                    p.ink,
+                ))
+                .on_press(|s: &mut State| s.list = !s.list),
+        )
+    }
+    bar.child(
+        keybutton("theme", "Сменить тему", p)
+            .size(32., 32.)
+            .center()
+            .child(icon(&THEME, 17.).color(p.ink))
+            .on_press(|s: &mut State| s.dark = !s.dark),
+    )
+}
+type Vertex<'a> = (&'a str, &'a str, &'static Icon);
+fn path(e: &Event) -> [Vertex<'_>; 3] {
+    let skill = (actor(&e.agent), "Навык", &AGENT);
+    let policy = (
+        if e.engine {
+            "OpenAPPA"
+        } else {
+            "Политика"
+        },
+        match e.checkpoint.as_str() {
+            "K1" => "Приём данных",
+            "K2" => "Запись",
+            "K3" => "Чтение",
+            "K4" => "Подтверждение",
+            _ => "Проверка",
+        },
+        &POLICY,
+    );
+    let mem = ("Память", "Хранилище", &DB);
+    let client = ("Клиент", "Диалог", &CLIENT);
+    let bank = ("Оркестратор", "Банк", &LAYERS);
+    match e.checkpoint.as_str() {
+        "K1" => [(origin(&e.source), "Источник", &SOURCE), policy, skill],
+        "K2" => [skill, policy, mem],
+        "K3" => [mem, policy, skill],
+        "K4" => [skill, policy, ("Черновик", "Операция", &QUEUE)],
+        "Ответ" => [skill, bank, client],
+        "Сверка" => [skill, ("Сверка", "По ID", &CHECK), mem],
+        _ => [client, bank, skill],
+    }
+}
+fn graph(s: &State, p: Palette, w: f32) -> El {
+    let e = s.event();
+    let mut strip = row().w_full().center().gap(3.);
+    let blocked = matches!(e.decision.as_str(), "deny" | "skip" | "review");
+    let boxw = ((w - 130.) / 3.).clamp(92., 184.);
+    let mut content = col().w_full().gap(15.);
+    for (i, (label, kind, ic)) in path(e).into_iter().enumerate() {
+        let color = [p.blue, p.accent, p.violet][i];
+        if i > 0 {
+            let stop = i == 2 && blocked;
+            let ink = if stop { p.accent } else { p.sub };
+            strip = strip.child(
+                row()
+                    .w(if w > 515. { 42. } else { 22. })
+                    .center()
+                    .child(icon(if stop { &BLOCK } else { &ARROW }, 21.).color(ink)),
+            );
+        }
+        let is = s.selected == Some(i);
+        strip = strip.child(
+            keybutton(format!("node{i}"), label, p)
+                .size(boxw, 111.)
+                .center()
+                .fill(p.bg)
+                .border(if is { 1.8 } else { 1. }, if is { color } else { p.line })
+                .radius(11.)
+                .shadow(2., 4., p.ink.alpha(0.045))
+                .on_press(move |s: &mut State| s.selected = if is { None } else { Some(i) })
+                .child(
+                    col()
+                        .w(boxw - 10.)
+                        .center()
+                        .gap(5.)
+                        .child(
+                            row()
+                                .size(34., 34.)
+                                .radius(10.)
+                                .fill(color.alpha(0.1))
+                                .center()
+                                .child(icon(ic, 21.).color(color)),
+                        )
+                        .child(
+                            txt(label, if boxw < 120. { 12. } else { 14. }, 620., p.ink).truncate(),
+                        )
+                        .child(small(kind, p)),
+                ),
+        );
+    }
+    let hint = if let Some(i) = s.selected {
+        let (name, kind, _) = path(e)[i];
+        let raw = match kind {
+            "Навык" => &e.agent,
+            "Источник" => &e.source,
+            "Диалог" => &e.dialog,
+            "Хранилище" => &s.current().memory,
+            _ if e.engine && i == 1 => &s.current().mode,
+            _ => &s.current().policy,
+        };
+        format!("{name}   /   {raw}")
+    } else if blocked {
+        "На этом шаге передача не подтверждена".into()
+    } else {
+        "Выберите узел для просмотра деталей".into()
+    };
+    content = content
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(txt("Путь данных", 14., 620., p.ink))
+                .child(spacer())
+                .child(small("Схема по журналу", p)),
+        )
+        .child(strip)
+        .child(row().w_full().center().child(small(hint, p).truncate()));
+    content
+}
+fn info(s: &State, p: Palette, w: f32) -> El {
+    let e = s.event();
+    let (result_name, c) = result(e, p);
+    let mut block = col().w(w).gap(15.);
+    let mut tabs = row().gap(3.).fill(p.side).radius(9.).padding(3.);
+    for (raw, name) in [(false, "Событие"), (true, "Поля JSON")] {
+        tabs = tabs.child(
+            keybutton(format!("tab{raw}"), name, p)
+                .px(12.)
+                .h(30.)
+                .fill(if s.raw == raw {
+                    p.bg
+                } else {
+                    Color::TRANSPARENT
+                })
+                .child(txt(
+                    name,
+                    13.,
+                    550.,
+                    if s.raw == raw { p.ink } else { p.sub },
+                ))
+                .on_press(move |s: &mut State| s.raw = raw),
+        );
+    }
+    block = block.child(tabs);
+    if s.raw {
+        return block.child(
+            text(e.data.clone())
+                .font(TextStyle::new(12.5, 450.).mono().lh(19.))
+                .color(p.ink)
+                .w_full()
+                .wrap(),
+        );
+    }
+    block = block
+        .child(
+            row()
+                .center_y()
+                .gap(7.)
+                .child(dot(c))
+                .child(txt(result_name, 13., 600., c)),
+        )
+        .child(txt(title(e), 20., 660., p.ink))
+        .child(txt(explanation(e), 14., 450., p.ink).w_full().wrap())
+        .child(hr(p));
+    let check = match e.checkpoint.as_str() {
+        "K1" => "K1 · Можно принять данные источника?",
+        "K2" => "K2 · Можно сохранить факт в памяти?",
+        "K3" => "K3 · Можно передать запись этому навыку?",
+        "K4" => "K4 · Подтверждена ли операция?",
+        _ => "",
+    };
+    let fields = [
+        ("Диалог", e.dialog.as_str()),
+        ("Навык", actor(&e.agent)),
+        ("Источник", &e.source),
+        ("Проверка", check),
+        ("Причина", &e.reason),
+        ("Выбор", &e.choice),
+        ("Ссылка", &e.record),
+    ];
+    for (label, val) in fields {
+        if !val.is_empty() {
+            block = block.child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .child(small(label, p).w(80.))
+                    .child(txt(val, 12.5, 540., p.ink).w(w - 90.).wrap()),
+            );
+        }
+    }
+    if e.engine {
+        block = block.child(
+            row()
+                .center_y()
+                .gap(7.)
+                .child(icon(&POLICY, 16.).color(p.green))
+                .child(txt("Есть решение OpenAPPA", 12., 550., p.green)),
+        )
+    }
+    block
+}
+fn journal(s: &State, p: Palette, w: f32) -> El {
+    let e = s.event();
+    let r = s.current();
+    let i = s.at;
+    let mut main = col().w(w).gap(18.);
+    let heading = if r.scenario == "handoff" {
+        "От обзора банка к новостям"
+    } else if r.scenario == "news" {
+        "Новости портфеля"
+    } else if r.scenario == "payments" {
+        "Запросы на оплату"
+    } else {
+        &r.scenario
+    };
+    main = main
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .child(small(format!("ХОД {:02}", e.turn), p))
+                .child(small("/", p))
+                .child(small(&e.dialog, p).shrink().truncate()),
+        )
+        .child(
+            txt(heading, if w < 550. { 21. } else { 25. }, 660., p.ink)
+                .w_full()
+                .wrap(),
+        );
+    let mut badges = row().gap(6.).child(tag(&r.policy, p.sub)).child(tag(
+        if r.memory == "shared" {
+            "Общая память"
+        } else if r.memory == "isolated" {
+            "Раздельная память"
+        } else {
+            "Память · ?"
+        },
+        p.blue,
+    ));
+    if w > 425. {
+        badges = badges.child(tag(&format!("OpenAPPA · {}", r.mode), p.accent));
+    }
+    main = main.child(badges).child(hr(p));
+    if w >= 360. {
+        main = main.child(graph(s, p, w)).child(hr(p))
+    } else {
+        main = main.child(
+            txt(path(e).map(|v| v.0).join("  /  "), 14., 600., p.ink)
+                .w_full()
+                .wrap(),
+        )
+    }
+    let mut mem = col().w_full().gap(12.).child(
+        row()
+            .center_y()
+            .gap(8.)
+            .child(icon(&DB, 17.).color(p.violet))
+            .child(txt("Память к этому шагу", 15., 620., p.ink))
+            .child(spacer())
+            .child(tag(&format!("{} зап.", r.saved(i)), p.violet)),
+    );
+    let mut reads = std::collections::BTreeSet::new();
+    for (step, read) in r.events[..=i]
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, x)| x.turn == e.turn && x.read && reads.insert(&x.record))
+    {
+        let mut card = col()
+            .w_full()
+            .gap(7.)
+            .radius(9.)
+            .padding(14.)
+            .fill(p.violet.alpha(0.065))
+            .child(txt("Прочитано из другого диалога", 12., 620., p.violet))
+            .child(txt(&read.detail, 14., 520., p.ink).w_full().wrap());
+        let mut meta = row()
+            .w_full()
+            .center_y()
+            .gap(6.)
+            .child(
+                small(format!("{}    /    {}", read.record, read.source), p)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(spacer());
+        if let Some(origin) = r.origin_step(step) {
+            let label = format!("К записи · шаг {}", origin + 1);
+            meta = meta.child(
+                keybutton(format!("origin{step}"), &label, p)
+                    .h(25.)
+                    .px(7.)
+                    .fill(p.violet.alpha(0.09))
+                    .child(txt(&label, 12., 600., p.violet))
+                    .on_press(move |s: &mut State| {
+                        s.go(origin);
+                        s.return_to = Some(i);
+                    }),
+            );
+        }
+        card = card.child(meta);
+        mem = mem.child(card);
+    }
+    if let Some(back) = s.return_to {
+        let label = format!("Вернуться к шагу {}", back + 1);
+        mem = mem.child(
+            keybutton("return", &label, p)
+                .h(30.)
+                .px(9.)
+                .fill(p.tint)
+                .child(txt(&label, 13., 590., p.accent))
+                .on_press(move |s: &mut State| s.go(back)),
+        );
+    }
+    let mut displayed = std::collections::BTreeSet::new();
+    for (at, event) in r.events[..=i].iter().enumerate().rev() {
+        for f in &event.additions {
+            if reads.contains(&f.id) || !displayed.insert(&f.id) {
+                continue;
+            }
+            mem = mem.child(
+                col()
+                    .w_full()
+                    .gap(7.)
+                    .padding(14.)
+                    .radius(9.)
+                    .fill(p.side)
+                    .child(txt(
+                        format!("Запись подтверждена · шаг {}", at + 1),
+                        12.,
+                        620.,
+                        p.green,
+                    ))
+                    .child(txt(&f.content, 14., 520., p.ink).w_full().wrap())
+                    .child(small(format!("{}    /    {}", f.id, f.source), p).truncate()),
+            );
+        }
+    }
+    if reads.is_empty() && displayed.is_empty() {
+        mem = mem.child(
+            txt("Подтверждённых записей пока нет.", 14., 470., p.ink)
+                .w_full()
+                .wrap(),
+        );
+    }
+    main.child(mem).child(
+        small(
+            if reads.is_empty() {
+                "Показаны записи, подтверждённые в журнале к этому шагу."
+            } else {
+                "Чтение сверено по итогам хода. Влияние на ответ не измерено."
+            },
+            p,
+        )
+        .w_full()
+        .wrap(),
+    )
+}
+fn controls(s: &State, p: Palette, w: f32) -> El {
+    let n = s.current().events.len();
+    let span = ((w - 194.) / 6.).max(5.) as usize;
+    let start = s.at.saturating_sub(span / 2).min(n.saturating_sub(span));
+    let mut track = row().w(0.).grow(1.).center_y().gap(2.);
+    for i in start..(start + span).min(n) {
+        track = track.child(
+            keybutton(format!("step{i}"), &format!("Перейти к шагу {}", i + 1), p)
+                .grow(1.)
+                .w(0.)
+                .h(32.)
+                .center()
+                .child(
+                    el().w_full()
+                        .h(if i == s.at { 14. } else { 5. })
+                        .radius(2.5)
+                        .fill(if i == s.at {
+                            p.accent
+                        } else if i < s.at {
+                            p.accent.alpha(0.4)
+                        } else {
+                            p.line
+                        }),
+                )
+                .on_press(move |s: &mut State| s.go(i)),
+        )
+    }
+    row()
+        .w_full()
+        .h(58.)
+        .px(16.)
+        .center_y()
+        .gap(9.)
+        .child(
+            keybutton("back", "Предыдущий шаг", p)
+                .size(32., 32.)
+                .center()
+                .border(1., p.line)
+                .child(icon(&BACK, 16.).color(p.ink))
+                .disabled(s.at == 0)
+                .on_press(|s: &mut State| s.go(s.at.saturating_sub(1))),
+        )
+        .child(track)
+        .child(
+            keybutton("next", "Следующий шаг", p)
+                .size(32., 32.)
+                .center()
+                .border(1., p.line)
+                .child(icon(&NEXT, 16.).color(p.ink))
+                .disabled(s.at + 1 == n)
+                .on_press(|s: &mut State| s.go(s.at + 1)),
+        )
+        .child(txt(format!("{} / {}", s.at + 1, n), 13., 560., p.ink))
+}
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let (w, h) = cx.window_size();
+    let p = palette(s.dark);
+    let mut root = col()
+        .w_full()
+        .h_full()
+        .fill(p.bg)
+        .child(heading(s, p, w))
+        .child(hr(p));
+    if s.list {
+        let mut list =
+            col()
+                .w_full()
+                .padding(24.)
+                .gap(10.)
+                .child(txt("Открытые прогоны", 19., 620., p.ink));
+        for (i, r) in s.runs.iter().enumerate() {
+            list = list.child(
+                keybutton(format!("run{i}"), &format!("Прогон {}", i + 1), p)
+                    .w_full()
+                    .h(55.)
+                    .px(12.)
+                    .gap(14.)
+                    .fill(if s.run == i { p.tint } else { p.side })
+                    .child(small(format!("{:02}", i + 1), p))
+                    .child(
+                        txt(
+                            format!("{}   /   {}   /   {}", r.scenario, r.mode, r.policy),
+                            14.,
+                            570.,
+                            p.ink,
+                        )
+                        .truncate()
+                        .shrink(),
+                    )
+                    .child(spacer())
+                    .child(icon(&NEXT, 17.).color(p.ink))
+                    .on_press(move |s: &mut State| s.load(i)),
+            );
+        }
+        return root.child(list.scroll(ScrollSpec::default()).shrink());
+    }
+    let height = (h - 116.).max(80.);
+    let mut body = row().w_full().h(height);
+    let sidebar_w = if w >= 1120. { 238. } else { 0. };
+    if sidebar_w > 0. {
+        body = body
+            .child(sidebar(s, p, sidebar_w, height))
+            .child(el().w(1.).h_full().fill(p.line));
+    }
+    let inspector = if w >= 900. {
+        (w * 0.25).clamp(294., 375.)
+    } else {
+        0.
+    };
+    let width = w - sidebar_w - inspector - 2.;
+    let pad = if width < 510. { 14. } else { 25. };
+    let mut middle = col()
+        .w(width)
+        .h(height)
+        .padding(pad)
+        .gap(22.)
+        .scroll(ScrollSpec::default())
+        .child(journal(s, p, width - 2. * pad));
+    if inspector == 0. {
+        middle = middle.child(hr(p)).child(info(s, p, width - 2. * pad))
+    }
+    body = body.child(middle);
+    if inspector > 0. {
+        body = body.child(el().w(1.).h_full().fill(p.line)).child(
+            col()
+                .w(inspector)
+                .h(height)
+                .padding(20.)
+                .scroll(ScrollSpec::default())
+                .child(info(s, p, inspector - 40.)),
+        )
+    }
+    root = root.child(body).child(hr(p)).child(controls(s, p, w));
+    root
+}

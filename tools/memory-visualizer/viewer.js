@@ -50,7 +50,11 @@ function reconstruct(data) {
       ]).get(checkpoint) || [source, actor];
       const label = reasons.get(reason) || reason || decision.decision;
       const choice = openappa?.choice ? " · " + openappa.choice : "";
-      add(checkpoint + " · " + label + choice, path, "Источник · " + source, decision,
+      const stage = new Map([
+        ["K1", "Приём данных"], ["K2", "Запись в память"],
+        ["K3", "Чтение памяти"], ["K4", "Подтверждение операции"],
+      ]).get(checkpoint) || checkpoint;
+      add(stage + " · " + label + choice, path, "Источник · " + source, decision,
           {stop: decision.decision !== "allow"});
       if (checkpoint === "K3" && decision.decision === "allow") {
         const record = recalled.find(r => r.id === ref);

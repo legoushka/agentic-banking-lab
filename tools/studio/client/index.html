@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banking Lab · Память агентов</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#fafafa}#status{padding:30px;font:15px system-ui;color:#732539}</style>
+</head><body>
+<div id="status" role="status">Открываем журнал…</div>
+<script type="module">
+import init, {start} from './app.js';
+try {
+  const [,response] = await Promise.all([init(),fetch('/api/runs')]);
+  if(!response.ok) throw Error('Нет доступа к журналам');
+  start(await response.text());
+  document.querySelector('#status').remove();
+} catch(e) { document.querySelector('#status').textContent=String(e); console.error(e); }
+</script></body></html>

@@ -8,3 +8,6 @@ __pycache__
 .ruff_cache
 .codex
 .agents
+
+tools/studio/target
+tools/studio/dist

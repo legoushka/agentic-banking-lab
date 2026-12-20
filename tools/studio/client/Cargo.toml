@@ -1,0 +1,14 @@
+[package]
+name = "studio-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "75744cec4665b9e11516d1a69f31c588cdef3e9a", default-features = false, features = ["web-browser", "cpu-boot", "embedded-fonts", "accessibility", "text-selection"] }
+wasm-bindgen = "=0.2.129"
+studio-model.workspace = true
+serde_json.workspace = true
