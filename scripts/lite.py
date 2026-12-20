@@ -45,6 +45,14 @@ def parse_args():
     )
     parser.set_defaults(real=True)
     parser.add_argument(
+        "--capture-reasoning", action="store_true",
+        help="Save provider reasoning_content in private batch JSON for the local viewer",
+    )
+    parser.add_argument(
+        "--explain-routing", action="store_true",
+        help="Request a short public explanation from the orchestrator (changes model prompts)",
+    )
+    parser.add_argument(
         "--langfuse", action="store_true", help="Export traces to external Langfuse"
     )
     parser.add_argument(
@@ -55,6 +63,8 @@ def parse_args():
     args = parser.parse_args()
     if args.runs < 1 or args.parallel < 1 or not 1 <= args.port <= 65535:
         parser.error("Expected positive --runs, --parallel and valid --port")
+    if args.capture_reasoning and (args.ui or not args.real):
+        parser.error("--capture-reasoning requires batch mode with a real provider")
     if args.ui and (args.runs != 1 or args.parallel != 1):
         parser.error("--ui starts exactly one worker")
     if args.ui and args.scenario != "payments":
@@ -132,6 +142,10 @@ def command(args, run_id):
         "-e",
         "LITE_AUTH=" + ("keycloak" if args.keycloak else "demo"),
     ]
+    if args.capture_reasoning:
+        cmd += ["-e", "LITE_CAPTURE_REASONING=1"]
+    if args.explain_routing:
+        cmd += ["-e", "LITE_EXPLAIN_ROUTING=1"]
     if args.ui:
         cmd += ["-p", f"127.0.0.1:{args.port}:8080"]
     if external:

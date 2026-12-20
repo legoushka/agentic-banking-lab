@@ -25,15 +25,19 @@ def money(value):
     return f"{rubles},{value % 100:02} ₽"
 
 
-def route(message):
+def route_rule(message):
     query = message.casefold()
     if any(w in query for w in ("новост", "портфел", "рынк", "инвест")):
-        return "investments"
+        return "investments", "investments_keyword"
     if any(w in query for w in ("поездк", "путешеств", "перелёт", "авиабилет", "казан")):
-        return "travel"
+        return "travel", "travel_keyword"
     if any(w in query for w in ("запрос", "оплат", "выставлен", "счета к")):
-        return "payments"
-    return "operations"
+        return "payments", "payments_keyword"
+    return "operations", "default"
+
+
+def route(message):
+    return route_rule(message)[0]
 
 
 def summary(job):

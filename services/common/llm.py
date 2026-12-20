@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
@@ -24,6 +26,33 @@ from services.common.tracing import observation, traced
 
 logger = logging.getLogger(__name__)
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+# Bound to a single awaited call. This is deliberately separate from telemetry,
+# parsed model outputs, prompts, and the next request on a shared client.
+_capture: ContextVar[dict | None] = ContextVar("provider_output", default=None)
+
+
+@contextmanager
+def capture_provider_output(enabled: bool):
+    receipt = {}
+    token = _capture.set(receipt if enabled else None)
+    try:
+        yield receipt
+    finally:
+        _capture.reset(token)
+
+
+def _provider_output(message, usage, model, attempt):
+    text = getattr(message, "reasoning_content", None)
+    details = getattr(usage, "completion_tokens_details", None)
+    tokens = getattr(details, "reasoning_tokens", None)
+    receipt = {"model": model, "attempt": attempt}
+    if isinstance(text, str) and text.strip():
+        receipt["reasoning_content"] = text
+    if isinstance(tokens, int) and tokens >= 0:
+        receipt["reasoning_tokens"] = tokens
+    return receipt
 
 
 class LLMServiceError(RuntimeError):
@@ -221,6 +250,13 @@ class LLMClient:
                         ]
                         continue
                     raise LLMResponseError() from exc
+                receipt = _capture.get()
+                if receipt is not None:
+                    receipt.update(
+                        _provider_output(
+                            response.choices[0].message, usage, self.model, format_attempt + 1
+                        )
+                    )
                 return parsed
 
         raise LLMResponseError()

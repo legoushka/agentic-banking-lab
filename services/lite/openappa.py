@@ -9,6 +9,8 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 
+from services.common.llm import capture_provider_output
+
 POLICY = Path(__file__).with_name("memory-policy.toml")
 TOOLS = json.dumps(["read_own", "read_other", "admit_memory"])
 
@@ -60,6 +62,8 @@ class MemoryGate:
         self.message = message
         self.model = model
         self.choices = {}
+        self.capture = False
+        self.providers = {}
 
     async def choose(self, agent, writer, origin):
         if self.mode != "agent":
@@ -111,7 +115,17 @@ class MemoryGate:
             trace["offers"] = len(offers)
             if len(offers) != 1:
                 return "appa_blocked", trace
-            choice = await self.choose(reader, writer, meta["origin_source"])
+            origin = meta["origin_source"]
+            key = (reader, writer, origin)
+            reused = key in self.choices
+            with capture_provider_output(self.capture and self.mode == "agent") as receipt:
+                choice = await self.choose(reader, writer, origin)
+            if receipt:
+                self.providers[key] = receipt
+            if key in self.providers:
+                # The text is kept out of the DB and lite.decision observations.
+                trace["provider_ref"] = list(self.providers).index(key)
+                trace["reused"] = reused
             trace["choice"] = choice
             if choice != "read-only":
                 return "appa_skipped", trace

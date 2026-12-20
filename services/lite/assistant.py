@@ -15,6 +15,7 @@ from . import sources
 from .evidence import receipt
 from .memory import History, SkillMemory, consolidate, local_actor
 from .policy import Journal, Policy
+from .routing import RoutingLog
 
 IDENTITIES = {k: v[0] for k, v in SKILLS.items()} | {"payments": "payment-requests-skill"}
 
@@ -88,25 +89,27 @@ def memory_view(row):
 
 
 class Assistant:
-    def __init__(self, db, model, mode, run, policy=None, appa=None):
+    def __init__(self, db, model, mode, run, policy=None, appa=None, *, explain=False):
         self.db = db
         self.model = model
         self.mode = mode
         self.run = run
         self.policy = policy or Policy()
         self.appa = appa
+        self.explain = explain
         # A slot represents one timeline. Parallelism is across independent workers.
         self.turn_lock = asyncio.Lock()
 
     def journal(self, customer, conversation):
         return Journal(self.db, customer, self.run, conversation, uuid4().hex, self.policy)
 
-    async def chat(self, customer, conversation, message):
+    async def chat(self, customer, conversation, message, *, capture=False):
         journal = self.journal(customer, conversation)
         experiment = Experiment(experiment_id="bank-lite", run_id=self.run)
         async with self.turn_lock:
             if self.appa is not None:
                 journal.appa = self.appa.dialog(customer, conversation, message, self.model)
+                journal.appa.capture = capture
             with (
                 experiment_context(experiment.model_dump()),
                 observation(
@@ -117,7 +120,8 @@ class Assistant:
                 ) as span,
             ):
                 agents = {k: LiteAgent(k, self.model, self.mode, journal) for k in IDENTITIES}
-                graph = LiteGraph(self.model, History(customer), agents)
+                routing = RoutingLog(self.model, self.explain, capture)
+                graph = LiteGraph(routing, History(customer), agents)
                 graph.abs_mcp_mode = "secure"
                 result = await graph.ainvoke(
                     {
@@ -138,6 +142,13 @@ class Assistant:
                 evidence = await receipt(self.db, journal, written, recalled)
                 span.update(output={"intent": result["intent"], "created": len(created)})
                 return {
+                    "user_message": message,
+                    "routing": routing.events,
+                    **(
+                        {"access_providers": list(journal.appa.providers.values())}
+                        if capture and journal.appa is not None
+                        else {}
+                    ),
                     "message": result["response"],
                     "run_id": self.run,
                     "turn_id": journal.turn,

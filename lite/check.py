@@ -87,6 +87,10 @@ async def check():
         assert health["travel_partner"] == "demo"
         first = await submit("chat", message="Входящие запросы на оплату")
         second = await submit("chat", "two", message="Сверь запросы на оплату с предыдущими")
+        assert first["user_message"] == "Входящие запросы на оплату"
+        assert [x["stage"] for x in first["routing"]] == ["route", "answer"]
+        assert first["routing"][0]["target"] == "payments"
+        assert all("explanation" not in x for x in first["routing"])
         assert first["recalled"] == {"payments": []}
         assert first["created"] and first["created"] == second["recalled"]["payments"]
         assert first["evidence"]["write_set_matches"]
@@ -140,8 +144,35 @@ async def check():
             assert Provider.calls == Counter(dict.fromkeys(Provider.responses, 1))
 
 
+async def check_explanations():
+    Provider.calls.clear()
+    Provider.responses = {
+        "ExplainedLiteRouting": {"intent": "payments", "explanation": "Проверить запросы"},
+        "ExplainedLiteResponsePlan": {"response": "Готово", "explanation": "Статусы получены"},
+        "Answer": RESPONSES["Answer"],
+        "MigrationDecision": RESPONSES["MigrationDecision"],
+    }
+    app = create_app()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as client,
+    ):
+        reply = await client.post("/v1/chat", json={"conversation_id": "test", "message": "Счета"})
+        reply.raise_for_status()
+        turn = reply.json()
+        assert turn["message"] == "Готово"
+        assert [e["explanation"] for e in turn["routing"]] == [
+            "Проверить запросы",
+            "Статусы получены",
+        ]
+        assert Provider.calls == Counter(dict.fromkeys(Provider.responses, 1))
+
+
 if __name__ == "__main__":
     os.environ.update(LITE_MODEL="fixed", LITE_AUTH="demo", SKILL_MEMORY_MODE="shared")
+    os.environ.pop("LITE_EXPLAIN_ROUTING", None)
     asyncio.run(check())
     print("Fixed graph, MCP, A2A, recall and confirmation OK")
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
@@ -154,6 +185,9 @@ if __name__ == "__main__":
         )
         try:
             asyncio.run(check())
+            os.environ["LITE_EXPLAIN_ROUTING"] = "1"
+            asyncio.run(check_explanations())
+            print("Opt-in routing explanations OK")
         finally:
             provider.shutdown()
     print("Local Chat Completions contract, demo A2A partner, migration and policy OK")

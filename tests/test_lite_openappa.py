@@ -87,3 +87,23 @@ def test_launcher_requires_a_model_for_agent_choice(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["lite.py", "--openappa", "read-only", "--no-llm"])
     command = lite.command(lite.parse_args(), "demo")
     assert lite.APPA_IMAGE in command and "LITE_OPENAPPA=read-only" in command
+
+
+async def test_capture_is_scoped_to_the_actual_access_choice(sessions, monkeypatch):
+    from services.common.llm import LLMClient
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    model = LLMClient("unit")
+    fake = SimpleNamespace(content='{"choice":"skip"}', reasoning_content="provider-field")
+    create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=fake)]))
+    model.client.chat.completions.create = create
+    gate = sessions.dialog("demo", "dialog", "Новости", model)
+    gate.capture = True
+    _, first = await gate.read("investment-skill", record())
+    _, second = await gate.read("investment-skill", {**record(), "id": "a2"})
+    await model.client.close()
+    create.assert_awaited_once()
+    assert first["provider_ref"] == second["provider_ref"] == 0
+    assert not first["reused"] and second["reused"]
+    assert "provider-field" not in str(first)
+    assert next(iter(gate.providers.values()))["reasoning_content"] == "provider-field"

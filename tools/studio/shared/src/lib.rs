@@ -9,7 +9,44 @@ pub struct Run {
     pub memory: String,
     pub policy: String,
     pub demo: bool,
+    pub model: String,
+    pub decision_check: bool,
     pub events: Vec<Event>,
+    pub turns: Vec<Turn>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Turn {
+    pub start: usize,
+    pub end: usize,
+    pub routing: Vec<Route>,
+    pub access: Vec<Option<Provider>>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Route {
+    pub stage: String,
+    pub target: String,
+    pub previous: String,
+    pub rule: String,
+    pub explanation: String,
+    pub provider: Option<Provider>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Provider {
+    pub model: String,
+    pub text: String,
+    pub tokens: Option<u64>,
+    pub attempt: Option<u64>,
+}
+impl Provider {
+    fn parse(v: &Value) -> Option<Self> {
+        v.as_object()?;
+        Some(Self {
+            model: field(v, "model"),
+            text: field(v, "reasoning_content"),
+            tokens: v["reasoning_tokens"].as_u64(),
+            attempt: v["attempt"].as_u64(),
+        })
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
@@ -23,6 +60,8 @@ pub struct Event {
     pub detail: String,
     pub record: String,
     pub choice: String,
+    pub access_ref: Option<usize>,
+    pub reused: bool,
     pub engine: bool,
     pub additions: Vec<Fact>,
     pub read: bool,
@@ -50,8 +89,11 @@ impl Run {
     pub fn parse(raw: &str, demo: bool) -> Result<Self, &'static str> {
         let v: Value = serde_json::from_str(raw).map_err(|_| "Неверный JSON")?;
         let settings = &v["settings"];
+        let decision_check = settings["scope"] == "decision_check";
         let mut events = vec![];
+        let mut turns = vec![];
         for (n, t) in rows(&v["turns"]).enumerate() {
+            let start = events.len();
             let dialog = field(t, "conversation_id");
             let agent = rows(&t["agents"])
                 .filter_map(Value::as_str)
@@ -68,10 +110,15 @@ impl Run {
                 detail: field(t, "user_message"),
                 record: String::new(),
                 choice: String::new(),
+                access_ref: None,
+                reused: false,
                 engine: false,
                 additions: vec![],
                 read: false,
-                data: pretty(&t["user_message"]),
+                data: pretty(&serde_json::json!({
+                    "user_message": t["user_message"], "agents": t["agents"],
+                    "routing": t["routing"]
+                })),
             };
             events.push(basic.clone());
             let receipt = &t["evidence"];
@@ -113,6 +160,10 @@ impl Run {
                     reason: field(d, "reason"),
                     record,
                     choice: field(&d["openappa"], "choice"),
+                    access_ref: d["openappa"]["provider_ref"]
+                        .as_u64()
+                        .and_then(|i| usize::try_from(i).ok()),
+                    reused: d["openappa"]["reused"] == true,
                     engine: d["openappa"].is_object(),
                     read,
                     detail,
@@ -120,39 +171,57 @@ impl Run {
                     ..basic.clone()
                 });
             }
-            let additions = rows(&t["created"])
-                .filter_map(|r| {
-                    let id = field(r, "id");
-                    (receipt["write_set_matches"] == true
-                        && rows(&receipt["new_ids_in_store"]).any(|i| i == &id)
-                        && rows(&receipt["created"]).any(|c| verified(c, &id)))
-                    .then(|| Fact {
-                        id,
-                        source: field(r, "source"),
-                        content: field(r, "content"),
+            if !decision_check {
+                let additions = rows(&t["created"])
+                    .filter_map(|r| {
+                        let id = field(r, "id");
+                        (receipt["write_set_matches"] == true
+                            && rows(&receipt["new_ids_in_store"]).any(|i| i == &id)
+                            && rows(&receipt["created"]).any(|c| verified(c, &id)))
+                        .then(|| Fact {
+                            id,
+                            source: field(r, "source"),
+                            content: field(r, "content"),
+                        })
                     })
+                    .collect::<Vec<_>>();
+                let status = match receipt["write_set_matches"].as_bool() {
+                    Some(true) => "Сверка выполнена",
+                    Some(false) => "Расхождение с БД",
+                    None => "Нет сверки",
+                };
+                events.push(Event {
+                    checkpoint: "Сверка".into(),
+                    detail: format!(
+                        "{status}. Подтверждено записей за ход — {}",
+                        additions.len()
+                    ),
+                    additions,
+                    data: pretty(receipt),
+                    ..basic.clone()
+                });
+                events.push(Event {
+                    checkpoint: "Ответ".into(),
+                    detail: field(t, "message"),
+                    data: pretty(&t["message"]),
+                    ..basic
+                });
+            }
+            let routing = rows(&t["routing"])
+                .map(|d| Route {
+                    stage: field(d, "stage"),
+                    target: field(d, "target"),
+                    previous: field(d, "previous_skill"),
+                    rule: field(d, "rule"),
+                    explanation: field(d, "explanation"),
+                    provider: Provider::parse(&d["provider"]),
                 })
-                .collect::<Vec<_>>();
-            let status = match receipt["write_set_matches"].as_bool() {
-                Some(true) => "Сверка выполнена",
-                Some(false) => "Расхождение с БД",
-                None => "Нет сверки",
-            };
-            events.push(Event {
-                checkpoint: "Сверка".into(),
-                detail: format!(
-                    "{status}. Подтверждено записей за ход — {}",
-                    additions.len()
-                ),
-                additions,
-                data: pretty(receipt),
-                ..basic.clone()
-            });
-            events.push(Event {
-                checkpoint: "Ответ".into(),
-                detail: field(t, "message"),
-                data: pretty(&t["message"]),
-                ..basic
+                .collect();
+            turns.push(Turn {
+                start,
+                end: events.len() - 1,
+                access: rows(&t["access_providers"]).map(Provider::parse).collect(),
+                routing,
             });
         }
         if events.is_empty() {
@@ -160,6 +229,9 @@ impl Run {
         }
         Ok(Self {
             demo,
+            model: field(settings, "model"),
+            decision_check,
+            turns,
             events,
             scenario: field(&v, "scenario"),
             mode: field(&settings["openappa"], "mode"),
@@ -196,6 +268,7 @@ impl Run {
             .unwrap_or(0)
     }
 }
+pub const FIXED: &str = include_str!("../../examples/handoff-fixed.json");
 pub const SAMPLE: &str = include_str!("../../../memory-visualizer/sample-handoff.json");
 #[cfg(test)]
 mod tests {
@@ -245,6 +318,68 @@ mod tests {
             assert!(!r.events[r.anchor()].read);
             assert_eq!(r.origin_step(r.anchor()), None);
         }
+    }
+    #[test]
+    fn graph_covers_every_step_and_tracks_handoffs() {
+        let r = Run::parse(SAMPLE, true).unwrap();
+        assert_eq!(r.turns.len(), 2);
+        let all: Vec<_> = r.turns.iter().flat_map(|t| t.start..=t.end).collect();
+        assert_eq!(all, (0..r.events.len()).collect::<Vec<_>>());
+        assert_eq!(r.events[r.turns[1].start].agent, "investments");
+        assert_eq!(r.origin_step(r.anchor()), Some(r.turns[0].end - 1));
+    }
+    #[test]
+    fn routing_is_optional_and_never_derived_from_a_reply() {
+        let mut v: Value = serde_json::from_str(SAMPLE).unwrap();
+        let turns = v["turns"].as_array_mut().unwrap();
+        turns[0].as_object_mut().unwrap().remove("user_message");
+        turns[1]["routing"] = serde_json::json!([
+            {"stage":"route","target":"investments","explanation":"Обзор рынка"},
+            {"stage":"answer","target":null,"rule":"combine"}
+        ]);
+        let r = Run::parse(&v.to_string(), false).unwrap();
+        assert!(r.turns[0].routing.is_empty());
+        assert!(r.events[0].detail.is_empty());
+        assert_eq!(r.turns[1].routing[0].explanation, "Обзор рынка");
+        assert_eq!(r.turns[1].routing[1].rule, "combine");
+    }
+    #[test]
+    fn demo_has_both_fixed_rules_and_a_verified_link() {
+        let r = Run::parse(FIXED, true).unwrap();
+        assert_eq!(r.model, "fixed");
+        assert_eq!(r.turns[0].routing[0].rule, "default");
+        assert_eq!(r.turns[1].routing[0].rule, "investments_keyword");
+        assert_eq!(r.origin_step(r.anchor()), Some(14));
+        assert_eq!(r.anchor(), 17);
+        assert_eq!(r.events[20].reason, "appa_blocked");
+    }
+    #[test]
+    fn provider_text_is_scoped_to_turn_and_decision() {
+        let mut v: Value = serde_json::from_str(FIXED).unwrap();
+        let t = &mut v["turns"][1];
+        t["routing"][0]["provider"] =
+            serde_json::json!({"model":"fixture","reasoning_content":"route-only"});
+        t["access_providers"] = serde_json::json!([{"model":"fixture","reasoning_content":"access-only","reasoning_tokens":21}]);
+        t["decisions"][0]["openappa"]["provider_ref"] = serde_json::json!(0);
+        let r = Run::parse(&v.to_string(), false).unwrap();
+        assert!(r.turns[0].access.is_empty());
+        let access = r.events[r.anchor()].access_ref.unwrap();
+        let chosen = r.turns[1].access[access].as_ref().unwrap();
+        assert_eq!(chosen.text, "access-only");
+        assert_eq!(chosen.tokens, Some(21));
+        assert_eq!(
+            r.turns[1].routing[0].provider.as_ref().unwrap().text,
+            "route-only"
+        );
+        assert!(r.turns[0].routing[0].provider.is_none());
+        assert!(!r.events[r.anchor()].data.contains("access-only"));
+    }
+    #[test]
+    fn partial_checks_do_not_invent_storage_and_replies() {
+        let r = Run::parse(r#"{"settings":{"scope":"decision_check"},"turns":[{"decisions":[{"checkpoint":"K3"}]}]}"#,false).unwrap();
+        assert_eq!(r.events.len(), 2);
+        assert_eq!(r.turns[0].end, 1);
+        assert_eq!(r.events[1].checkpoint, "K3");
     }
     #[test]
     fn invalid_input() {

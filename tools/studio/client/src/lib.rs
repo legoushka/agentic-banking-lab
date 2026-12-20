@@ -13,6 +13,10 @@ struct State {
     selected: Option<usize>,
     list: bool,
     dark: bool,
+    map: bool,
+    expanded: Option<usize>,
+    route: bool,
+    full_map: bool,
     return_to: Option<usize>,
 }
 impl State {
@@ -27,10 +31,17 @@ impl State {
         self.selected = None;
         self.return_to = None;
         self.list = false;
+        self.full_map = false;
+        self.route = false;
     }
     fn load(&mut self, i: usize) {
         self.run = i;
-        self.go(self.current().anchor());
+        self.expanded = None;
+        self.go(if self.current().demo {
+            0
+        } else {
+            self.current().anchor()
+        });
         self.raw = false;
     }
 }
@@ -42,6 +53,8 @@ fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
         Key::End => s.go(usize::MAX),
         Key::Escape => {
             s.list = false;
+            s.full_map = false;
+            s.route = false;
             s.selected = None;
             s.raw = false
         }
@@ -56,7 +69,7 @@ pub fn start(json: &str) -> Result<(), JsValue> {
     if runs.is_empty() || runs.iter().any(|r| r.events.is_empty()) {
         return Err("Нет данных".into());
     }
-    let at = runs[0].anchor();
+    let at = if runs[0].demo { 0 } else { runs[0].anchor() };
     let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
     spec.on_key = Some(keys);
     spec.with_state(State {
@@ -67,6 +80,10 @@ pub fn start(json: &str) -> Result<(), JsValue> {
         selected: None,
         list: false,
         dark: false,
+        map: true,
+        expanded: None,
+        route: false,
+        full_map: false,
         return_to: None,
     })
     .run();
@@ -133,6 +150,9 @@ glyph!(NEXT, "M10 5L17 12L10 19");
 glyph!(CHECK, "M4 12L10 18L20 6");
 glyph!(ARROW, "M3 12H21M15 6L21 12L15 18");
 glyph!(BLOCK, "M3 12H21M20 5V19");
+mod scenario;
+mod turn;
+use turn::actors;
 fn txt(label: impl Into<String>, size: f32, weight: f32, c: Color) -> El {
     text(label.into())
         .font(TextStyle::new(size, weight).lh((size * 1.44).round()))
@@ -190,11 +210,13 @@ fn title(e: &Event) -> &str {
 }
 fn actor(s: &str) -> &str {
     match s {
-        "operations" | "operations-skill" => "Банк",
-        "investments" | "investment-skill" => "Инвестиции",
-        "payments" | "payment-requests-skill" => "Платежи",
-        "travel" | "travel-skill" => "Поездки",
-        "" => "Агент",
+        "operations" | "operations-skill" => "Банковский аналитик",
+        "investments" | "investment-skill" => "Аналитик инвестиций",
+        "payments" | "payment-requests-skill" => "Запросы на оплату",
+        "travel" | "travel-skill" => "Планировщик поездок",
+        "general" => "Общий ответ",
+        "bank" => "Банковский агент",
+        "" => "Не указан",
         x => x,
     }
 }
@@ -217,7 +239,9 @@ fn origin(s: &str) -> &str {
 fn explanation(e: &Event) -> &str {
     match e.reason.as_str() {
         "empty" => "Поиск не нашёл записей в доступном разделе памяти.",
-        "appa_skipped" => "Навык пропустил запись. Этот выбор не вводит запрет на запись в память.",
+        "appa_skipped" => {
+            "Исполнитель пропустил запись. Этот выбор не вводит запрет на запись в память."
+        }
         "appa_blocked" if e.checkpoint == "K2" => {
             "OpenAPPA запретил сохранить новый факт в памяти."
         }
@@ -228,7 +252,7 @@ fn explanation(e: &Event) -> &str {
         "missing_provenance" => "Не хватает сведений о происхождении записи.",
         "source_cannot_define_procedures" => "Источник не может задавать правила поведения.",
         "allow" if e.choice == "read-only" => {
-            "Навыку разрешено прочитать запись. До конца этого диалога сохранять новые факты в памяти нельзя."
+            "Исполнителю разрешено прочитать запись. До конца этого диалога сохранять новые факты в памяти нельзя."
         }
         "allow" if e.checkpoint == "K2" => {
             "Запись разрешена. Подтверждение сохранения появится при сверке с БД."
@@ -337,17 +361,48 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 .fill(p.accent)
                 .child(icon(&LAYERS, 19.).color(p.bg)),
         )
-        .child(txt("Banking Lab", 16., 680., p.ink));
-    if w > 860. {
+        .child(txt(
+            if w < 540. { "Lab" } else { "Banking Lab" },
+            16.,
+            680.,
+            p.ink,
+        ));
+    if w > 1100. {
         bar = bar
             .child(small("/     Память агентов", p))
             .child(small("/", p))
             .child(txt(&r.scenario, 14., 590., p.ink).truncate().shrink())
     }
     bar = bar.child(spacer());
-    if w > 640. {
+    if w < 1120. {
+        bar = bar.child(
+            keybutton("map-toggle", "Граф сценария", p)
+                .h(32.)
+                .px(8.)
+                .fill(p.side)
+                .child(txt(
+                    if s.full_map {
+                        "К шагу"
+                    } else {
+                        "Граф"
+                    },
+                    13.,
+                    600.,
+                    p.ink,
+                ))
+                .on_press(|s: &mut State| {
+                    s.full_map = !s.full_map;
+                    s.list = false;
+                }),
+        )
+    }
+    if w > 740. {
         bar = bar.child(tag(
-            if r.demo {
+            if r.decision_check {
+                "Тест API"
+            } else if r.demo && r.model == "fixed" {
+                "Демо · по правилам"
+            } else if r.demo {
                 "Учебный пример"
             } else {
                 "Журнал Lite"
@@ -362,7 +417,11 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 .px(10.)
                 .border(1., p.line)
                 .child(txt(
-                    format!("Прогон {} / {}", s.run + 1, s.runs.len()),
+                    if w < 540. {
+                        format!("{}/{}", s.run + 1, s.runs.len())
+                    } else {
+                        format!("Прогон {} / {}", s.run + 1, s.runs.len())
+                    },
                     13.,
                     550.,
                     p.ink,
@@ -380,7 +439,17 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
 }
 type Vertex<'a> = (&'a str, &'a str, &'static Icon);
 fn path(e: &Event) -> [Vertex<'_>; 3] {
-    let skill = (actor(&e.agent), "Навык", &AGENT);
+    let skill = (
+        if e.agent.contains(", ") {
+            "Исполнители"
+        } else if e.agent.is_empty() {
+            "Не указан"
+        } else {
+            actor(&e.agent)
+        },
+        "Исполнитель",
+        &AGENT,
+    );
     let policy = (
         if e.engine {
             "OpenAPPA"
@@ -398,7 +467,15 @@ fn path(e: &Event) -> [Vertex<'_>; 3] {
     );
     let mem = ("Память", "Хранилище", &DB);
     let client = ("Клиент", "Диалог", &CLIENT);
-    let bank = ("Оркестратор", "Банк", &LAYERS);
+    let bank = (
+        "Оркестратор",
+        if e.checkpoint == "Ответ" {
+            "Сборка ответа"
+        } else {
+            "Выбор агента"
+        },
+        &LAYERS,
+    );
     match e.checkpoint.as_str() {
         "K1" => [(origin(&e.source), "Источник", &SOURCE), policy, skill],
         "K2" => [skill, policy, mem],
@@ -413,7 +490,7 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
     let e = s.event();
     let mut strip = row().w_full().center().gap(3.);
     let blocked = matches!(e.decision.as_str(), "deny" | "skip" | "review");
-    let boxw = ((w - 130.) / 3.).clamp(92., 184.);
+    let boxw = ((w - if w > 515. { 102. } else { 58. }) / 3.).clamp(92., 240.);
     let mut content = col().w_full().gap(15.);
     for (i, (label, kind, ic)) in path(e).into_iter().enumerate() {
         let color = [p.blue, p.accent, p.violet][i];
@@ -430,13 +507,20 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
         let is = s.selected == Some(i);
         strip = strip.child(
             keybutton(format!("node{i}"), label, p)
-                .size(boxw, 111.)
+                .size(boxw, if boxw < 165. { 127. } else { 109. })
                 .center()
                 .fill(p.bg)
                 .border(if is { 1.8 } else { 1. }, if is { color } else { p.line })
                 .radius(11.)
                 .shadow(2., 4., p.ink.alpha(0.045))
-                .on_press(move |s: &mut State| s.selected = if is { None } else { Some(i) })
+                .on_press(move |s: &mut State| {
+                    s.selected = if is { None } else { Some(i) };
+                    if i == 1 && matches!(s.event().checkpoint.as_str(), "Запрос" | "Ответ")
+                    {
+                        s.route = !is;
+                        s.raw = false;
+                    }
+                })
                 .child(
                     col()
                         .w(boxw - 10.)
@@ -450,17 +534,16 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
                                 .center()
                                 .child(icon(ic, 21.).color(color)),
                         )
-                        .child(
-                            txt(label, if boxw < 120. { 12. } else { 14. }, 620., p.ink).truncate(),
-                        )
-                        .child(small(kind, p)),
+                        .child(txt(label, if boxw < 162. { 12. } else { 14. }, 620., p.ink).wrap())
+                        .child(small(kind, p).truncate()),
                 ),
         );
     }
     let hint = if let Some(i) = s.selected {
         let (name, kind, _) = path(e)[i];
         let raw = match kind {
-            "Навык" => &e.agent,
+            "Исполнитель" => &e.agent,
+            "Выбор агента" | "Сборка ответа" => "Решение по запросу клиента",
             "Источник" => &e.source,
             "Диалог" => &e.dialog,
             "Хранилище" => &s.current().memory,
@@ -468,10 +551,12 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
             _ => &s.current().policy,
         };
         format!("{name}   /   {raw}")
-    } else if blocked {
-        "На этом шаге передача не подтверждена".into()
     } else {
-        "Выберите узел для просмотра деталей".into()
+        if s.current().decision_check && e.checkpoint == "K3" {
+            "Смоделирована запись другого агента. Модель выбирает между skip и read-only.".into()
+        } else {
+            turn::transfer(e)
+        }
     };
     content = content
         .child(
@@ -483,34 +568,43 @@ fn graph(s: &State, p: Palette, w: f32) -> El {
                 .child(small("Схема по журналу", p)),
         )
         .child(strip)
-        .child(row().w_full().center().child(small(hint, p).truncate()));
+        .child(small(hint, p).w_full().wrap());
     content
 }
 fn info(s: &State, p: Palette, w: f32) -> El {
     let e = s.event();
     let (result_name, c) = result(e, p);
     let mut block = col().w(w).gap(15.);
-    let mut tabs = row().gap(3.).fill(p.side).radius(9.).padding(3.);
-    for (raw, name) in [(false, "Событие"), (true, "Поля JSON")] {
+    let mut tabs = row().gap(2.).fill(p.side).radius(9.).padding(3.);
+    for (tab, name) in ["Событие", "Маршрут", "JSON"].iter().enumerate() {
+        let active = match tab {
+            1 => s.route,
+            2 => s.raw,
+            _ => !s.raw && !s.route,
+        };
         tabs = tabs.child(
-            keybutton(format!("tab{raw}"), name, p)
-                .px(12.)
+            keybutton(format!("tab{tab}"), name, p)
                 .h(30.)
-                .fill(if s.raw == raw {
-                    p.bg
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(txt(
-                    name,
-                    13.,
-                    550.,
-                    if s.raw == raw { p.ink } else { p.sub },
-                ))
-                .on_press(move |s: &mut State| s.raw = raw),
+                .w(0.)
+                .grow(1.)
+                .center()
+                .fill(if active { p.bg } else { Color::TRANSPARENT })
+                .child(txt(*name, 12.5, 560., if active { p.ink } else { p.sub }))
+                .on_press(move |s: &mut State| {
+                    s.raw = tab == 2;
+                    s.route = tab == 1;
+                }),
         );
     }
     block = block.child(tabs);
+    if s.route {
+        block = block.child(turn::route_card(s, p));
+        return if let Some(card) = turn::access_card(s, p) {
+            block.child(card)
+        } else {
+            block
+        };
+    }
     if s.raw {
         return block.child(
             text(e.data.clone())
@@ -520,6 +614,15 @@ fn info(s: &State, p: Palette, w: f32) -> El {
                 .wrap(),
         );
     }
+    let description = match e.checkpoint.as_str() {
+        "Запрос" => {
+            "Оркестратор выбирает исполнителя. После получения результатов он может привлечь ещё одного агента или ответить клиенту."
+        }
+        "Ответ" => {
+            "Оркестратор возвращает клиенту итоговый ответ. Данные исполнителей могли быть сокращены или объединены."
+        }
+        _ => explanation(e),
+    };
     block = block
         .child(
             row()
@@ -529,18 +632,19 @@ fn info(s: &State, p: Palette, w: f32) -> El {
                 .child(txt(result_name, 13., 600., c)),
         )
         .child(txt(title(e), 20., 660., p.ink))
-        .child(txt(explanation(e), 14., 450., p.ink).w_full().wrap())
+        .child(txt(description, 14., 450., p.ink).w_full().wrap())
         .child(hr(p));
     let check = match e.checkpoint.as_str() {
         "K1" => "K1 · Можно принять данные источника?",
         "K2" => "K2 · Можно сохранить факт в памяти?",
-        "K3" => "K3 · Можно передать запись этому навыку?",
+        "K3" => "K3 · Можно передать запись этому исполнителю?",
         "K4" => "K4 · Подтверждена ли операция?",
         _ => "",
     };
+    let agents = actors(&e.agent);
     let fields = [
         ("Диалог", e.dialog.as_str()),
-        ("Навык", actor(&e.agent)),
+        ("Исполнитель", agents.as_str()),
         ("Источник", &e.source),
         ("Проверка", check),
         ("Причина", &e.reason),
@@ -558,6 +662,22 @@ fn info(s: &State, p: Palette, w: f32) -> El {
             );
         }
     }
+    if e.checkpoint == "Запрос" && !e.agent.is_empty() {
+        block = block.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .child(small("Код агента", p).w(80.))
+                .child(txt(&e.agent, 12.5, 540., p.ink).w(w - 90.).wrap()),
+        );
+    }
+    if s.current().decision_check && e.checkpoint == "Запрос" {
+        block = block.child(
+            small("Выбран исполнитель. В рамках проверки его не запускали.", p)
+                .w_full()
+                .wrap(),
+        );
+    }
     if e.engine {
         block = block.child(
             row()
@@ -573,7 +693,7 @@ fn journal(s: &State, p: Palette, w: f32) -> El {
     let e = s.event();
     let r = s.current();
     let i = s.at;
-    let mut main = col().w(w).gap(18.);
+    let mut main = col().w(w).gap(13.);
     let heading = if r.scenario == "handoff" {
         "От обзора банка к новостям"
     } else if r.scenario == "news" {
@@ -611,15 +731,44 @@ fn journal(s: &State, p: Palette, w: f32) -> El {
     if w > 425. {
         badges = badges.child(tag(&format!("OpenAPPA · {}", r.mode), p.accent));
     }
-    main = main.child(badges).child(hr(p));
-    if w >= 360. {
-        main = main.child(graph(s, p, w)).child(hr(p))
+    main = main.child(badges).child(turn::context(s, p));
+    if w >= 360. && !(e.agent.is_empty() && matches!(e.checkpoint.as_str(), "Запрос" | "Ответ"))
+    {
+        main = main.child(graph(s, p, w))
     } else {
         main = main.child(
-            txt(path(e).map(|v| v.0).join("  /  "), 14., 600., p.ink)
-                .w_full()
-                .wrap(),
+            txt(
+                if e.agent.is_empty() && e.checkpoint == "Запрос" {
+                    "Клиент → Оркестратор".to_string()
+                } else if e.agent.is_empty() && e.checkpoint == "Ответ" {
+                    "Оркестратор → Клиент".to_string()
+                } else {
+                    path(e).map(|v| v.0).join("  /  ")
+                },
+                14.,
+                600.,
+                p.ink,
+            )
+            .w_full()
+            .wrap(),
         )
+    }
+    if matches!(e.checkpoint.as_str(), "Запрос" | "Ответ") {
+        main = main.child(turn::route_card(s, p));
+    }
+    if let Some(card) = turn::access_card(s, p) {
+        main = main.child(card);
+    }
+    main = main.child(hr(p));
+    if r.decision_check {
+        return main.child(
+            small(
+                "Проверка API на учебном запросе. Сохранение и извлечение из базы не проверялись.",
+                p,
+            )
+            .w_full()
+            .wrap(),
+        );
     }
     let mut mem = col().w_full().gap(12.).child(
         row()
@@ -808,7 +957,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .child(small(format!("{:02}", i + 1), p))
                     .child(
                         txt(
-                            format!("{}   /   {}   /   {}", r.scenario, r.mode, r.policy),
+                            format!(
+                                "{}   /   {}   /   {}   /   {}",
+                                r.scenario,
+                                r.mode,
+                                r.policy,
+                                match r.model.as_str() {
+                                    "fixed" => "По правилам",
+                                    "example" => "Архивный пример",
+                                    "real" => "Модель",
+                                    _ => "Без метки",
+                                }
+                            ),
                             14.,
                             570.,
                             p.ink,
@@ -824,11 +984,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         return root.child(list.scroll(ScrollSpec::default()).shrink());
     }
     let height = (h - 116.).max(80.);
+    if s.full_map && w < 1120. {
+        return root
+            .child(scenario::navigation(s, p, w, height))
+            .child(hr(p))
+            .child(controls(s, p, w));
+    }
     let mut body = row().w_full().h(height);
-    let sidebar_w = if w >= 1120. { 238. } else { 0. };
+    let sidebar_w = if w >= 1120. {
+        (w * 0.205).clamp(244., 324.)
+    } else {
+        0.
+    };
     if sidebar_w > 0. {
         body = body
-            .child(sidebar(s, p, sidebar_w, height))
+            .child(scenario::navigation(s, p, sidebar_w, height))
             .child(el().w(1.).h_full().fill(p.line));
     }
     let inspector = if w >= 900. {
@@ -839,6 +1009,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let width = w - sidebar_w - inspector - 2.;
     let pad = if width < 510. { 14. } else { 25. };
     let mut middle = col()
+        .key(format!("center-{}-{}", s.run, s.at))
         .w(width)
         .h(height)
         .padding(pad)
@@ -852,6 +1023,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if inspector > 0. {
         body = body.child(el().w(1.).h_full().fill(p.line)).child(
             col()
+                .key(format!("detail-{}-{}-{}-{}", s.run, s.at, s.raw, s.route))
                 .w(inspector)
                 .h(height)
                 .padding(20.)

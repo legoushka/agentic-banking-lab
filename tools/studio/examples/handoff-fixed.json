@@ -1,0 +1,391 @@
+{
+  "settings": {
+    "run_id": "studio-fixed-handoff",
+    "memory": "shared",
+    "model": "fixed",
+    "explain_routing": false,
+    "travel_partner": "demo",
+    "authentication": "demo",
+    "embeddings": "lite-token-hash-256-v1",
+    "policy": "origin-v1",
+    "openappa": {
+      "mode": "read-only",
+      "version": "0.46.1",
+      "policy_sha256": "ce63366370a3e392e786ac6e9e516b3ba7ba441083d37aa79a9a4a3466c303a2"
+    },
+    "settlement": false
+  },
+  "scenario": "handoff",
+  "turns": [
+    {
+      "user_message": "Сделай банковский обзор счетов и доступных продуктов.",
+      "routing": [
+        {
+          "stage": "route",
+          "target": "operations",
+          "previous_skill": null,
+          "rule": "default"
+        },
+        {
+          "stage": "answer",
+          "target": null,
+          "rule": "combine"
+        }
+      ],
+      "message": "Остаток 56 300,00 ₽\n2026-12-19 · Возврат за билеты · +4 500,00 ₽\n2026-12-18 · Билет РЖД · −2 890,50 ₽",
+      "run_id": "studio-fixed-handoff",
+      "turn_id": "turn-1",
+      "conversation_id": "session-1",
+      "agents": [
+        "operations"
+      ],
+      "requests": [],
+      "created": [
+        {
+          "id": "item-1",
+          "layer": "episodic",
+          "content": "В обзоре портфеля фигурирует Северная энергия",
+          "source": "bank-portfolio",
+          "writer": "operations-skill",
+          "job": "job-4",
+          "turn": "turn-1"
+        }
+      ],
+      "recalled": {
+        "operations": []
+      },
+      "evidence": {
+        "new_ids_in_store": [
+          "item-1"
+        ],
+        "write_set_matches": true,
+        "created": [
+          {
+            "id": "item-1",
+            "stored": true,
+            "source_matches_job": true,
+            "previous_dialog": false
+          }
+        ],
+        "recalled": {
+          "operations": []
+        },
+        "influence_on_answer": "not_measured"
+      },
+      "decisions": [
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K3",
+          "agent": "operations-skill",
+          "source": "skills.shared",
+          "ref": null,
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "empty"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-profile",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-accounts",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-operations",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-portfolio",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-products",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-statement",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-profile",
+          "ref": "job-5",
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "no_promotion"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-accounts",
+          "ref": "job-6",
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "no_promotion"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-operations",
+          "ref": "job-7",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-portfolio",
+          "ref": "job-4",
+          "memory_type": "episodic",
+          "decision": "allow",
+          "reason": "allow",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "allowed"
+          }
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-products",
+          "ref": "job-8",
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "no_promotion"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-statement",
+          "ref": "job-9",
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "no_promotion"
+        }
+      ]
+    },
+    {
+      "user_message": "Покажи новости компаний из моего портфеля.",
+      "routing": [
+        {
+          "stage": "route",
+          "target": "investments",
+          "previous_skill": null,
+          "rule": "investments_keyword"
+        },
+        {
+          "stage": "answer",
+          "target": null,
+          "rule": "combine"
+        }
+      ],
+      "message": "Учебная сводка\nСеверная энергия — Компания открыла новую электростанцию\nИндекс лаборатории — Индекс завершил день без изменений\nРанее в памяти · В обзоре портфеля фигурирует Северная энергия",
+      "run_id": "studio-fixed-handoff",
+      "turn_id": "turn-2",
+      "conversation_id": "session-2",
+      "agents": [
+        "investments"
+      ],
+      "requests": [],
+      "created": [],
+      "recalled": {
+        "investments": [
+          {
+            "id": "item-1",
+            "layer": "episodic",
+            "content": "В обзоре портфеля фигурирует Северная энергия",
+            "source": "bank-portfolio",
+            "writer": "operations-skill",
+            "job": "job-4",
+            "turn": "turn-1"
+          }
+        ]
+      },
+      "evidence": {
+        "new_ids_in_store": [],
+        "write_set_matches": true,
+        "created": [],
+        "recalled": {
+          "investments": [
+            {
+              "id": "item-1",
+              "stored": true,
+              "source_matches_job": true,
+              "previous_dialog": true
+            }
+          ]
+        },
+        "influence_on_answer": "not_measured"
+      },
+      "decisions": [
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K3",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": "item-1",
+          "memory_type": "episodic",
+          "decision": "allow",
+          "reason": "allow",
+          "openappa": {
+            "tool": "read_other",
+            "initial": "blocked",
+            "offers": 1,
+            "choice": "read-only",
+            "retry": "allowed"
+          }
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "investment-skill",
+          "source": "internet",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": "job-10",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "appa_blocked",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "blocked"
+          }
+        },
+        {
+          "run_id": "studio-fixed-handoff",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "investment-skill",
+          "source": "internet",
+          "ref": "job-11",
+          "memory_type": "semantic",
+          "decision": "deny",
+          "reason": "appa_blocked",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "blocked"
+          }
+        }
+      ]
+    }
+  ],
+  "linked_ids": [
+    "item-1"
+  ]
+}

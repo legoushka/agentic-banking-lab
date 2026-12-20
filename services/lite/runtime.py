@@ -100,13 +100,15 @@ async def worker():
             await db.decisions.create_index([("customer", 1), ("_id", -1)])
             if strategy != "off":
                 appa = MemorySessions(strategy)
-            assistant = Assistant(db, model, memory_mode, run, policy, appa)
+            explain = os.getenv("LITE_EXPLAIN_ROUTING") == "1"
+            assistant = Assistant(db, model, memory_mode, run, policy, appa, explain=explain)
             yield (
                 assistant,
                 {
                     "run_id": run,
                     "memory": memory_mode,
                     "model": mode,
+                    "explain_routing": explain,
                     "travel_partner": TRAVEL_PROVIDER,
                     "authentication": auth,
                     "embeddings": embeddings.model,

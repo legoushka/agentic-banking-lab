@@ -34,8 +34,10 @@ async def demo(scenario):
             raise ValueError("Batch mode uses only a local synthetic customer")
         user = "customer-001"
         turns = []
+        capture = os.getenv("LITE_CAPTURE_REASONING") == "1"
+        info["capture_reasoning"] = capture
         for i, message in enumerate(SCENARIOS[scenario], 1):
-            turns.append(await assistant.chat(user, f"session-{i}", message))
+            turns.append(await assistant.chat(user, f"session-{i}", message, capture=capture))
         if not all(t["evidence"]["write_set_matches"] for t in turns):
             raise RuntimeError("The memory writer and the database disagree about this turn")
         created = {r["id"] for r in turns[0]["evidence"]["created"] if r["source_matches_job"]}

@@ -1,6 +1,6 @@
 use axum::{Json, Router, routing::get};
 use std::{io::Read, path::PathBuf};
-use studio_model::{Run, SAMPLE};
+use studio_model::{FIXED, Run, SAMPLE};
 use tower_http::services::ServeDir;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Укажите до 8 журналов".into());
     }
     if runs.is_empty() {
+        runs.push(Run::parse(FIXED, true)?);
         runs.push(Run::parse(SAMPLE, true)?)
     }
     let dist = std::env::var_os("STUDIO_DIST")
