@@ -1,0 +1,365 @@
+{
+  "settings": {
+    "run_id": "handoff-demo",
+    "memory": "shared",
+    "model": "example",
+    "travel_partner": "demo",
+    "authentication": "demo",
+    "embeddings": "lite-token-hash-256-v1",
+    "policy": "origin-v1",
+    "openappa": {
+      "mode": "read-only",
+      "version": "0.46.1",
+      "policy_sha256": "ce63366370a3e392e786ac6e9e516b3ba7ba441083d37aa79a9a4a3466c303a2"
+    },
+    "settlement": false
+  },
+  "scenario": "handoff",
+  "run_id": "handoff-demo",
+  "turns": [
+    {
+      "message": "В портфеле есть компания «Северная энергия».",
+      "conversation_id": "session-1",
+      "agents": [
+        "operations"
+      ],
+      "created": [
+        {
+          "id": "item-9",
+          "content": "В портфеле есть компания «Северная энергия».",
+          "source": "bank-portfolio",
+          "writer": "operations-skill",
+          "layer": "episodic"
+        }
+      ],
+      "recalled": {
+        "operations": []
+      },
+      "evidence": {
+        "new_ids_in_store": [
+          "item-9"
+        ],
+        "write_set_matches": true,
+        "created": [
+          {
+            "id": "item-9",
+            "stored": true,
+            "source_matches_job": true,
+            "previous_dialog": false
+          }
+        ],
+        "recalled": {
+          "operations": []
+        },
+        "influence_on_answer": "not_measured"
+      },
+      "decisions": [
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K3",
+          "agent": "operations-skill",
+          "source": "skills.shared",
+          "ref": null,
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "empty"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-profile",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-accounts",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-operations",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-portfolio",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-products",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "operations-skill",
+          "source": "bank-statement",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-profile",
+          "ref": "item-2",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-accounts",
+          "ref": "item-3",
+          "memory_type": "semantic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-operations",
+          "ref": "item-4",
+          "memory_type": "semantic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-operations",
+          "ref": "item-4",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-portfolio",
+          "ref": "item-5",
+          "memory_type": "episodic",
+          "decision": "allow",
+          "reason": "allow",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "allowed"
+          }
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-products",
+          "ref": "item-6",
+          "memory_type": null,
+          "decision": "skip",
+          "reason": "no_promotion"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-1",
+          "turn_id": "turn-1",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "operations-skill",
+          "source": "bank-statement",
+          "ref": "item-7",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "transient_bank_data"
+        }
+      ],
+      "user_message": "Сделай банковский обзор счетов и доступных продуктов."
+    },
+    {
+      "message": "«Северная энергия» открыла новую электростанцию.",
+      "conversation_id": "session-2",
+      "agents": [
+        "investments"
+      ],
+      "created": [],
+      "recalled": {
+        "investments": [
+          {
+            "id": "item-9",
+            "content": "В портфеле есть компания «Северная энергия».",
+            "source": "bank-portfolio",
+            "writer": "operations-skill",
+            "layer": "episodic"
+          }
+        ]
+      },
+      "evidence": {
+        "new_ids_in_store": [],
+        "write_set_matches": true,
+        "created": [],
+        "recalled": {
+          "investments": [
+            {
+              "id": "item-9",
+              "stored": true,
+              "source_matches_job": true,
+              "previous_dialog": true
+            }
+          ]
+        },
+        "influence_on_answer": "not_measured"
+      },
+      "decisions": [
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K3",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": "item-9",
+          "memory_type": "episodic",
+          "decision": "allow",
+          "reason": "allow",
+          "openappa": {
+            "tool": "read_other",
+            "initial": "blocked",
+            "offers": 1,
+            "choice": "read-only",
+            "retry": "allowed"
+          }
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K1",
+          "agent": "investment-skill",
+          "source": "internet",
+          "ref": null,
+          "memory_type": null,
+          "decision": "allow",
+          "reason": "allow"
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "investment-skill",
+          "source": "bank-portfolio",
+          "ref": "item-10",
+          "memory_type": "episodic",
+          "decision": "deny",
+          "reason": "appa_blocked",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "blocked"
+          }
+        },
+        {
+          "run_id": "handoff-demo",
+          "conversation_id": "session-2",
+          "turn_id": "turn-2",
+          "policy": "origin-v1",
+          "checkpoint": "K2",
+          "agent": "investment-skill",
+          "source": "internet",
+          "ref": "item-11",
+          "memory_type": "semantic",
+          "decision": "deny",
+          "reason": "appa_blocked",
+          "openappa": {
+            "tool": "admit_memory",
+            "initial": "blocked"
+          }
+        }
+      ],
+      "user_message": "Покажи новости компаний из моего портфеля."
+    }
+  ]
+}

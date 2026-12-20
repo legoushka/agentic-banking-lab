@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Память агента · Banking Lab</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; color:#162c40; background:#f3f6f9; font:15px/1.5 system-ui,sans-serif }
+    header { background:#102a40; color:white; padding:22px max(4%, (100% - 1220px)/2) }
+    h1 { font-size:24px; margin:4px 0 }
+    h2 { font-size:16px; margin:0 0 12px }
+    small, #run { font-size:13px; overflow-wrap:anywhere }
+    header small { color:#9ce2dd; letter-spacing:2px }
+    main { width:92%; max-width:1220px; margin:18px auto; display:grid; gap:14px; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr) }
+    section, details { min-width:0; padding:18px; border:1px solid #dce3eb; border-radius:12px; background:white }
+    .wide { grid-column:1/-1 }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+    button, .upload { font:inherit; font-size:14px; padding:7px 12px; color:#164362; background:white; border:1px solid #bacbd8; border-radius:7px; cursor:pointer }
+    button:hover, .upload:hover { background:#eef4fa }
+    button:disabled { cursor:default; opacity:.5 }
+    .primary { color:white; background:#026b69; border-color:#026b69 }
+    .primary:hover { background:#045c5a }
+    #step { flex:1; min-width:90px; accent-color:#036c69 }
+    #counter { font-variant-numeric:tabular-nums }
+    #error { color:#993821 }
+    #path { padding:18px 0; gap:12px }
+    #path span { border:1px solid #b8ded6; color:#075952; background:#eefaF6; font-weight:600; padding:10px 15px; border-radius:8px; overflow-wrap:anywhere }
+    #path span.stop { background:#fff3e8; border-color:#ecc8a8; color:#8d3d12 }
+    #timeline { max-height:430px; overflow:auto }
+    #timeline button { display:flex; gap:12px; width:100%; align-items:baseline; text-align:left; border:none; border-bottom:1px solid #edf1f6; padding:11px 8px; overflow-wrap:anywhere }
+    #timeline b { font-size:12px; color:#60768a; min-width:54px }
+    #timeline [aria-current=true] { background:#def1f0; box-shadow:inset 4px 0 #087472 }
+    .muted, #timeline small { color:#52697d; font-size:13px }
+    article { padding:10px 14px; margin:10px 0; background:#f1f5fb; border-left:3px solid #5874ae; overflow-wrap:anywhere }
+    article.new { border-color:#057368; background:#e7f6f0 }
+    article.read { border-color:#7049af; background:#f6f1fc }
+    #memory { max-height:290px; overflow:auto }
+    #detail, pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto }
+    summary { cursor:pointer; font-weight:600 }
+    pre, textarea { background:#f5f7fa; font:13px/1.5 monospace; padding:12px; border-radius:8px }
+    textarea { width:100%; height:240px; border:1px solid #c4cfda }
+    @media(max-width:800px){ main{grid-template-columns:100%} section{padding:12px} #timeline{max-height:240px} }
+  </style>
+</head>
+<body>
+  <header>
+    <small>BANKING LAB / LITE</small>
+    <h1>Память агента</h1>
+    <div id="run">Выберите локальный JSON или откройте пример</div>
+  </header>
+  <main>
+    <section class="wide">
+      <div class="row">
+        <button id="open" class="primary">Открыть JSON</button>
+        <input hidden id="file" type="file" accept=".json,application/json">
+        <button id="sample">Учебный пример</button>
+        <span class="muted">Файл обрабатывается в браузере</span>
+      </div>
+      <div role="alert" id="error"></div>
+      <div id="path" class="row" aria-label="Текущее взаимодействие"></div>
+      <div class="row">
+        <button id="back" disabled aria-label="Назад">←</button>
+        <input type="range" id="step" min="0" max="0" value="0" aria-label="Шаг" disabled>
+        <button id="next" disabled aria-label="Дальше">→</button>
+        <output id="counter" for="step"></output>
+      </div>
+      <div class="muted">Порядок шагов восстановлен по журналу решений. Состояние хранилища сверяется в конце хода.</div>
+    </section>
+    <section>
+      <h2>События по ходам</h2>
+      <div id="timeline"></div>
+    </section>
+    <section>
+      <h2 id="memoryTitle">Память</h2>
+      <div id="memory"></div>
+      <div class="muted">Показаны только записи этого прогона. Извлечение само по себе не доказывает влияния на ответ.</div>
+    </section>
+    <section class="wide">
+      <h2 id="event">Выбранное событие</h2>
+      <div id="detail"></div>
+      <details>
+        <summary>Поля события</summary>
+        <pre id="raw"></pre>
+      </details>
+    </section>
+    <details class="wide">
+      <summary>Редактор копии прогона</summary>
+      <p>Правки меняют локальное представление. Стенд и модель не запускаются. Экспорт содержит введённые данные целиком.</p>
+      <textarea id="editor" spellcheck="false" aria-label="JSON"></textarea>
+      <div class="row">
+        <button id="apply">Применить копию</button>
+        <button id="export">Скачать копию JSON</button>
+        <span id="feedback" role="status"></span>
+      </div>
+    </details>
+  </main>
+  <script src="viewer.js"></script>
+</body>
+</html>
