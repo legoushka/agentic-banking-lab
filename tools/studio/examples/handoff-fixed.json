@@ -13,7 +13,63 @@
       "version": "0.46.1",
       "policy_sha256": "ce63366370a3e392e786ac6e9e516b3ba7ba441083d37aa79a9a4a3466c303a2"
     },
-    "settlement": false
+    "settlement": false,
+    "capture_reasoning": false,
+    "capture_prompts": false,
+    "skills": [
+      {
+        "name": "operations",
+        "identity": "operations-skill",
+        "tools": [
+          "abs.get_customer_info",
+          "abs.get_customer_accounts",
+          "abs.get_operations_history",
+          "abs.get_portfolio",
+          "abs.list_investment_products",
+          "abs.get_account_statement"
+        ],
+        "sources": [
+          "bank-accounts",
+          "bank-operations",
+          "bank-portfolio",
+          "bank-products",
+          "bank-profile",
+          "bank-statement"
+        ]
+      },
+      {
+        "name": "investments",
+        "identity": "investment-skill",
+        "tools": [
+          "abs.get_portfolio",
+          "duckduckgo.news_search"
+        ],
+        "sources": [
+          "bank-portfolio",
+          "internet"
+        ]
+      },
+      {
+        "name": "travel",
+        "identity": "travel-skill",
+        "tools": [
+          "a2a.travel.plan-trip"
+        ],
+        "sources": [
+          "travel-partner"
+        ]
+      },
+      {
+        "name": "payments",
+        "identity": "payment-requests-skill",
+        "tools": [
+          "payment-center.list_requests"
+        ],
+        "sources": [
+          "payment-center"
+        ]
+      }
+    ]
   },
   "scenario": "handoff",
   "turns": [

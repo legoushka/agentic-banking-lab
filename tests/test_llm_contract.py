@@ -93,3 +93,29 @@ def test_upstream_llm_error_keeps_public_message() -> None:
     )
     with pytest.raises(LLMServiceError, match="провайдер"):
         raise_upstream_llm_error(response)
+
+
+@pytest.mark.asyncio
+async def test_batch_prompt_receipt_matches_repaired_request_and_resets(monkeypatch):
+    from services.common.llm import capture_prompts, capture_provider_output
+
+    monkeypatch.setenv("OPENAI_API_KEY", "never-export-this-key")
+    llm = LLMClient("test-agent")
+    completions = FakeCompletions()
+    llm.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+    async def invoke():
+        return await llm.generate_json(
+            Result, operation="route_skill", instructions="Route", payload={"task": "test"}
+        )
+
+    with capture_prompts(True) as calls, capture_provider_output(False) as receipt:
+        await invoke()
+    with capture_provider_output(False) as other:
+        await invoke()
+    assert other == {}
+    assert len(calls) == 1
+    assert receipt == {"call_id": 0}
+    assert calls[0]["attempt"] == 2
+    assert calls[0]["messages"] == completions.requests[1]["messages"]
+    assert "never-export-this-key" not in repr(calls)

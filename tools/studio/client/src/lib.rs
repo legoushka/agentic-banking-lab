@@ -5,7 +5,12 @@ use rune::{
 use studio_model::{Event, Run};
 use wasm_bindgen::prelude::*;
 
+mod inspect;
+use inspect::Panel;
 struct State {
+    panel: Panel,
+    skill: usize,
+    call: usize,
     runs: Vec<Run>,
     run: usize,
     at: usize,
@@ -33,9 +38,12 @@ impl State {
         self.list = false;
         self.full_map = false;
         self.route = false;
+        inspect::sync_selection(self);
     }
     fn load(&mut self, i: usize) {
+        self.panel = Panel::Step;
         self.run = i;
+        self.skill = 0;
         self.expanded = None;
         self.go(if self.current().demo {
             0
@@ -52,6 +60,7 @@ fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
         Key::Home => s.go(0),
         Key::End => s.go(usize::MAX),
         Key::Escape => {
+            s.panel = Panel::Step;
             s.list = false;
             s.full_map = false;
             s.route = false;
@@ -73,6 +82,9 @@ pub fn start(json: &str) -> Result<(), JsValue> {
     let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
     spec.on_key = Some(keys);
     spec.with_state(State {
+        panel: Panel::Step,
+        skill: 0,
+        call: 0,
         runs,
         run: 0,
         at,
@@ -350,8 +362,8 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
         .w_full()
         .h(56.)
         .center_y()
-        .px(18.)
-        .gap(12.)
+        .px(if w < 670. { 6. } else { 18. })
+        .gap(if w < 670. { 4. } else { 12. })
         .fill(p.bg)
         .child(
             row()
@@ -362,7 +374,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 .child(icon(&LAYERS, 19.).color(p.bg)),
         )
         .child(txt(
-            if w < 540. { "Lab" } else { "Banking Lab" },
+            if w < 670. { "Lab" } else { "Banking Lab" },
             16.,
             680.,
             p.ink,
@@ -373,7 +385,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
             .child(small("/", p))
             .child(txt(&r.scenario, 14., 590., p.ink).truncate().shrink())
     }
-    bar = bar.child(spacer());
+    bar = bar.child(spacer()).child(inspect::tabs(s, p, w));
     if w < 1120. {
         bar = bar.child(
             keybutton("map-toggle", "Граф сценария", p)
@@ -396,7 +408,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 }),
         )
     }
-    if w > 740. {
+    if w > 960. {
         bar = bar.child(tag(
             if r.decision_check {
                 "Тест API"
@@ -417,7 +429,7 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 .px(10.)
                 .border(1., p.line)
                 .child(txt(
-                    if w < 540. {
+                    if w < 670. {
                         format!("{}/{}", s.run + 1, s.runs.len())
                     } else {
                         format!("Прогон {} / {}", s.run + 1, s.runs.len())
@@ -1000,6 +1012,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         body = body
             .child(scenario::navigation(s, p, sidebar_w, height))
             .child(el().w(1.).h_full().fill(p.line));
+    }
+    if s.panel != Panel::Step {
+        return root
+            .child(body.child(inspect::view(s, p, w - sidebar_w - 1., height)))
+            .child(hr(p))
+            .child(controls(s, p, w));
     }
     let inspector = if w >= 900. {
         (w * 0.25).clamp(294., 375.)

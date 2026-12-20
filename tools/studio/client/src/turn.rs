@@ -141,6 +141,14 @@ pub(super) fn route_card(s: &State, p: Palette) -> El {
             );
         }
         if let Some(provider) = &d.provider {
+            let op = if d.stage == "route" {
+                "route_skill"
+            } else {
+                "orchestrator_response"
+            };
+            if let Some(c) = t.call(provider, op) {
+                card = card.child(inspect::link(c, p));
+            }
             card = card.child(provider_card(provider, p));
         }
         if !d.previous.is_empty() {
@@ -208,6 +216,11 @@ pub(super) fn transfer(e: &Event) -> String {
 }
 
 fn provider_card(provider: &studio_model::Provider, p: Palette) -> El {
+    if provider.call_id.is_some() && provider.model.is_empty() && provider.text.is_empty() {
+        return small("Текст reasoning в этом журнале отсутствует.", p)
+            .w_full()
+            .wrap();
+    }
     let mut tag_line = row()
         .w_full()
         .center_y()
@@ -296,6 +309,9 @@ pub(super) fn access_card(s: &State, p: Palette) -> Option<El> {
                     .w_full()
                     .wrap(),
             );
+        }
+        if let Some(offer) = inspect::offer(s, p) {
+            card = card.child(offer);
         }
         card = card.child(provider_card(d, p));
     } else {

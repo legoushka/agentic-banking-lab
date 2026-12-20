@@ -146,7 +146,7 @@ class Assistant:
                     "routing": routing.events,
                     **(
                         {"access_providers": list(journal.appa.providers.values())}
-                        if capture and journal.appa is not None
+                        if journal.appa is not None and (capture or journal.appa.providers)
                         else {}
                     ),
                     "message": result["response"],

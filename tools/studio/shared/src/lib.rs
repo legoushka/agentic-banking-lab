@@ -4,6 +4,11 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
+    pub skills: Vec<Skill>,
+    pub auth: String,
+    pub embeddings: String,
+    pub partner: String,
+    pub version: String,
     pub scenario: String,
     pub mode: String,
     pub memory: String,
@@ -15,7 +20,28 @@ pub struct Run {
     pub turns: Vec<Turn>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Skill {
+    pub name: String,
+    pub identity: String,
+    pub tools: Vec<String>,
+    pub sources: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Call {
+    pub id: usize,
+    pub model: String,
+    pub operation: String,
+    pub attempt: usize,
+    pub messages: Vec<Message>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Turn {
+    pub calls: Vec<Call>,
     pub start: usize,
     pub end: usize,
     pub routing: Vec<Route>,
@@ -32,6 +58,7 @@ pub struct Route {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provider {
+    pub call_id: Option<usize>,
     pub model: String,
     pub text: String,
     pub tokens: Option<u64>,
@@ -41,6 +68,7 @@ impl Provider {
     fn parse(v: &Value) -> Option<Self> {
         v.as_object()?;
         Some(Self {
+            call_id: v["call_id"].as_u64().and_then(|i| usize::try_from(i).ok()),
             model: field(v, "model"),
             text: field(v, "reasoning_content"),
             tokens: v["reasoning_tokens"].as_u64(),
@@ -84,6 +112,14 @@ fn rows(v: &Value) -> impl Iterator<Item = &Value> {
 }
 fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
+}
+impl Turn {
+    pub fn call(&self, provider: &Provider, op: &str) -> Option<&Call> {
+        let id = provider.call_id?;
+        self.calls
+            .get(id)
+            .filter(|c| c.id == id && c.operation == op)
+    }
 }
 impl Run {
     pub fn parse(raw: &str, demo: bool) -> Result<Self, &'static str> {
@@ -217,7 +253,19 @@ impl Run {
                     provider: Provider::parse(&d["provider"]),
                 })
                 .collect();
+            let calls = rows(&t["calls"])
+                .enumerate()
+                .map(|(i, v)| {
+                    let call: Call = serde_json::from_value(v.clone())
+                        .map_err(|_| "Неверная запись запроса к модели")?;
+                    if call.id != i {
+                        return Err("Нарушена нумерация запросов");
+                    }
+                    Ok(call)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             turns.push(Turn {
+                calls,
                 start,
                 end: events.len() - 1,
                 access: rows(&t["access_providers"]).map(Provider::parse).collect(),
@@ -229,6 +277,13 @@ impl Run {
         }
         Ok(Self {
             demo,
+            skills: rows(&settings["skills"])
+                .map(|v| serde_json::from_value(v.clone()).map_err(|_| "Неверный формат навыков"))
+                .collect::<Result<Vec<_>, _>>()?,
+            auth: field(settings, "authentication"),
+            embeddings: field(settings, "embeddings"),
+            partner: field(settings, "travel_partner"),
+            version: field(&settings["openappa"], "version"),
             model: field(settings, "model"),
             decision_check,
             turns,
@@ -264,7 +319,12 @@ impl Run {
     pub fn anchor(&self) -> usize {
         self.events
             .iter()
-            .position(|e| e.checkpoint == "K3" && e.turn > 1)
+            .position(|e| e.checkpoint == "K3" && e.turn > 1 && e.access_ref.is_some())
+            .or_else(|| {
+                self.events
+                    .iter()
+                    .position(|e| e.checkpoint == "K3" && e.turn > 1)
+            })
             .unwrap_or(0)
     }
 }
@@ -386,5 +446,34 @@ mod tests {
         for s in ["null", "{}", "bad", r#"{"turns":[{}]}"#] {
             assert!(Run::parse(s, false).is_err())
         }
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+    #[test]
+    fn exact_messages_are_turn_local_and_operation_checked() {
+        let mut v: Value = serde_json::from_str(FIXED).unwrap();
+        let body = "Реши.\n\nJSON Schema: {}";
+        v["turns"][1]["calls"] = serde_json::json!([{
+            "id":0,"model":"test","attempt":1,"operation":"choose_memory_access",
+            "messages":[{"role":"system","content":body},{"role":"user","content":"{}"}]
+        }]);
+        let r = Run::parse(&v.to_string(), false).unwrap();
+        assert_eq!(r.skills.len(), 4);
+        let provider = Provider::parse(&serde_json::json!({"call_id":0})).unwrap();
+        assert!(r.turns[0].call(&provider, "choose_memory_access").is_none());
+        assert!(r.turns[1].call(&provider, "route_skill").is_none());
+        let c = r.turns[1].call(&provider, "choose_memory_access").unwrap();
+        assert_eq!(c.messages[0].content, body);
+        v["turns"][1]["calls"][0]["id"] = 1.into();
+        assert!(Run::parse(&v.to_string(), false).is_err());
+    }
+    #[test]
+    fn old_file_does_not_inherit_skills_or_prompts() {
+        let r = Run::parse(SAMPLE, true).unwrap();
+        assert!(r.skills.is_empty());
+        assert!(r.turns.iter().all(|t| t.calls.is_empty()));
     }
 }

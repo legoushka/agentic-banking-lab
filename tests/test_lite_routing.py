@@ -137,14 +137,15 @@ async def test_reasoning_is_opt_in_and_limited_to_validated_attempt(monkeypatch,
         )
 
 
-def test_capture_flag(monkeypatch):
+@pytest.mark.parametrize("kind", ["reasoning", "prompts"])
+def test_capture_flag(monkeypatch, kind):
     import sys
 
     from scripts import lite
 
-    monkeypatch.setattr(sys, "argv", ["lite.py", "--capture-reasoning"])
-    assert "LITE_CAPTURE_REASONING=1" in lite.command(lite.parse_args(), "demo")
+    monkeypatch.setattr(sys, "argv", ["lite.py", f"--capture-{kind}"])
+    assert f"LITE_CAPTURE_{kind.upper()}=1" in lite.command(lite.parse_args(), "demo")
     for option in ("--ui", "--fixed"):
-        monkeypatch.setattr(sys, "argv", ["lite.py", "--capture-reasoning", option])
+        monkeypatch.setattr(sys, "argv", ["lite.py", f"--capture-{kind}", option])
         with pytest.raises(SystemExit):
             lite.parse_args()

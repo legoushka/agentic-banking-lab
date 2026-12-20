@@ -30,13 +30,25 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 # Bound to a single awaited call. This is deliberately separate from telemetry,
 # parsed model outputs, prompts, and the next request on a shared client.
-_capture: ContextVar[dict | None] = ContextVar("provider_output", default=None)
+_capture: ContextVar[tuple[bool, dict] | None] = ContextVar("provider_output", default=None)
+_calls: ContextVar[list | None] = ContextVar("batch_prompts", default=None)
+
+
+@contextmanager
+def capture_prompts(enabled: bool):
+    """Private, per-turn export of validated calls in completion order."""
+    calls = []
+    token = _calls.set(calls if enabled else None)
+    try:
+        yield calls
+    finally:
+        _calls.reset(token)
 
 
 @contextmanager
 def capture_provider_output(enabled: bool):
     receipt = {}
-    token = _capture.set(receipt if enabled else None)
+    token = _capture.set((enabled, receipt))
     try:
         yield receipt
     finally:
@@ -250,9 +262,22 @@ class LLMClient:
                         ]
                         continue
                     raise LLMResponseError() from exc
-                receipt = _capture.get()
-                if receipt is not None:
-                    receipt.update(
+                capture = _capture.get()
+                calls = _calls.get()
+                if calls is not None:
+                    call_id = len(calls)
+                    calls.append({
+                        "id": call_id,
+                        "operation": operation,
+                        "component": self.component,
+                        "model": self.model,
+                        "attempt": format_attempt + 1,
+                        "messages": request["messages"],
+                    })
+                    if capture is not None:
+                        capture[1]["call_id"] = call_id
+                if capture is not None and capture[0]:
+                    capture[1].update(
                         _provider_output(
                             response.choices[0].message, usage, self.model, format_attempt + 1
                         )

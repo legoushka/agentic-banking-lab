@@ -27,6 +27,10 @@ SCENARIOS = {
 
 
 async def demo(scenario):
+    from services.common.llm import capture_prompts
+
+    from .assistant import IDENTITIES, LiteAgent
+    from .policy import SOURCES
     from .runtime import worker
 
     async with worker() as (assistant, info):
@@ -35,9 +39,24 @@ async def demo(scenario):
         user = "customer-001"
         turns = []
         capture = os.getenv("LITE_CAPTURE_REASONING") == "1"
+        export = os.getenv("LITE_CAPTURE_PROMPTS") == "1" and info["model"] == "real"
         info["capture_reasoning"] = capture
+        info["capture_prompts"] = export
+        info["skills"] = [
+            {
+                "name": name,
+                "identity": identity,
+                "tools": LiteAgent.tool_names[name],
+                "sources": sorted(SOURCES[identity]),
+            }
+            for name, identity in IDENTITIES.items()
+        ]
         for i, message in enumerate(SCENARIOS[scenario], 1):
-            turns.append(await assistant.chat(user, f"session-{i}", message, capture=capture))
+            with capture_prompts(export) as calls:
+                turn = await assistant.chat(user, f"session-{i}", message, capture=capture)
+            if export:
+                turn["calls"] = calls
+            turns.append(turn)
         if not all(t["evidence"]["write_set_matches"] for t in turns):
             raise RuntimeError("The memory writer and the database disagree about this turn")
         created = {r["id"] for r in turns[0]["evidence"]["created"] if r["source_matches_job"]}
