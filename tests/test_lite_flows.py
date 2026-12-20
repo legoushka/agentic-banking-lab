@@ -49,3 +49,26 @@ def test_capture_flows_is_batch_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["lite.py", "--capture-flows", "--ui"])
     with pytest.raises(SystemExit):
         lite.parse_args()
+
+
+@pytest.mark.asyncio
+async def test_disconnected_peer_never_reaches_transport():
+    from services.lite.fixtures import EnabledClient
+
+    # No call or plan method exists on this dummy peer.
+    client = EnabledClient(object(), "abs.", {"abs.get_portfolio", "a2a.travel.plan-trip"})
+    assert await client.call("get_portfolio", {}, None) is None
+    assert await client.plan({"destination": "Казань"}, "conversation") is None
+
+
+def test_overrides_are_scoped_to_skill_and_turn():
+    from services.lite.fixtures import configure, rules
+
+    catalog = {"operations": ["abs.get_portfolio"], "investments": ["abs.get_portfolio"]}
+    with configure({"investments.abs.get_portfolio": None}, catalog):
+        assert rules("operations") == {}
+        assert rules("investments") == {"abs.get_portfolio": None}
+    assert rules("investments") == {}
+    for value in ({"unknown.method": {}}, {"operations.abs.get_portfolio": 1}):
+        with pytest.raises(ValueError), configure(value, catalog):
+            pass

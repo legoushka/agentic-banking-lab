@@ -1,6 +1,8 @@
 use super::*;
 use rune::{TextEdit, text_input};
-use studio_model::{Plan, Step, Update};
+use studio_model::{Plan, Step, TOOLS, Update};
+mod fixtures;
+pub(super) use fixtures::open;
 
 thread_local! {
     static HANDLE: std::cell::RefCell<Option<rune::AppHandle<State>>> = const { std::cell::RefCell::new(None) };
@@ -43,6 +45,7 @@ pub fn studio_update(kind: String, data: String) {
 }
 
 pub struct Lab {
+    pub(super) tools: Option<fixtures::Editor>,
     pub enabled: bool,
     pub editing: bool,
     pub comparing: bool,
@@ -62,6 +65,7 @@ pub struct Lab {
 impl Lab {
     pub fn new(first: &Run, enabled: bool, real: bool) -> Self {
         Self {
+            tools: None,
             enabled,
             real,
             editing: false,
@@ -95,6 +99,7 @@ impl Lab {
             "{} · копия",
             draft.name.chars().take(71).collect::<String>()
         );
+        self.tools = None;
         self.name = TextEdit::new(&draft.name);
         self.messages = draft
             .steps
@@ -111,6 +116,7 @@ impl Lab {
         }
         self.messages.push(TextEdit::new(""));
         self.draft.steps.push(Step {
+            tools: Default::default(),
             message: String::new(),
             new_dialog,
         });
@@ -339,6 +345,9 @@ fn top(p: Palette, title: &str, close: fn(&mut State)) -> El {
 }
 pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
     let lab = &s.lab;
+    if let Some(editor) = &lab.tools {
+        return fixtures::view(s, editor, p, w, h);
+    }
     let plan = lab.plan();
     let wide = w >= 915.;
     let pad = ((w - 1170.) / 2.).max(16.);
@@ -395,6 +404,21 @@ pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
                 },
             ));
         }
+        let n = step.tools.len();
+        let tools = if n == 0 {
+            "Инструменты".into()
+        } else {
+            format!("Изменено · {n}")
+        };
+        line = line.child(button(&format!("tools{i}"), &tools, p).on_press(
+            move |s: &mut State| {
+                let ix = TOOLS
+                    .iter()
+                    .position(|t| s.lab.draft.steps[i].tools.contains_key(t.key))
+                    .unwrap_or(0);
+                fixtures::select(s, i, ix)
+            },
+        ));
         if plan.steps.len() > 1 {
             line = line.child(spacer()).child(
                 keybutton(format!("del{i}"), &format!("Удалить ход {}", i + 1), p)
@@ -503,6 +527,18 @@ fn summary(r: &Run, t: usize) -> String {
     };
     let events = &r.events[turn.start..=turn.end];
     let mut parts = vec![];
+    for tool in TOOLS {
+        if let Some(value) = turn.tools.get(tool.key) {
+            let state = if value.is_null() {
+                "отключён"
+            } else if events.iter().any(|e| tool.matches(e)) {
+                "свой ответ получен"
+            } else {
+                "свой ответ задан, вызова нет"
+            };
+            parts.push(format!("{} · {state}", tool.label));
+        }
+    }
     for e in events {
         let reason = match e.reason.as_str() {
             "empty" => "нет записей",
@@ -647,7 +683,12 @@ pub fn compare(s: &State, p: Palette, w: f32, h: f32) -> El {
         };
         let mut differences = vec![];
         if let (Some(x), Some(y)) = (a.turns.get(i), b.turns.get(i)) {
-            if left.steps[i] != right.steps[i] {
+            if left.steps[i].tools != right.steps[i].tools {
+                differences.push("инструменты");
+            }
+            if left.steps[i].message != right.steps[i].message
+                || left.steps[i].new_dialog != right.steps[i].new_dialog
+            {
                 differences.push("вход");
             }
             if a.events[x.start].agent != b.events[y.start].agent {

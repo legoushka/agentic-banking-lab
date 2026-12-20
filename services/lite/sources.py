@@ -38,7 +38,13 @@ class LocalChannel:
         return None
 
 
-def mcp(name: str, principal: Principal, tools: list[MCPTool]) -> MCPClient:
+def mcp(name: str, principal: Principal, tools: list[MCPTool], rules=None) -> MCPClient:
+    prefix = "duckduckgo" if name == "financial-news" else name
+    for entry in tools:
+        value = (rules or {}).get(f"{prefix}.{entry.name}")
+        if value is not None:
+            # Replace only the peer's business reply. Preserve MCP transport and identity.
+            entry.handler = lambda args, actor, result=value: result
     # Each agent receives only its own tool set. These ASGI apps are never mounted on the UI.
     service = create_mcp_app(name, tools)
     service.dependency_overrides[require_principal] = lambda: principal
@@ -55,14 +61,14 @@ def tool(name, handler, parameters=None):
     )
 
 
-def payment_center(db, principal):
+def payment_center(db, principal, rules=None):
     async def list_requests(args, actor):
         return {"items": await requests_for(db, actor.customer_id)}
 
-    return mcp("payment-center", principal, [tool("list_requests", list_requests)])
+    return mcp("payment-center", principal, [tool("list_requests", list_requests)], rules)
 
 
-def news_service(principal):
+def news_service(principal, rules=None):
     def search(args, actor):
         return {"provider": "demo", "results": ARTICLES[: max(1, min(5, args["max_results"]))]}
 
@@ -76,10 +82,11 @@ def news_service(principal):
                 {"query": {"type": "string"}, "max_results": {"type": "integer"}},
             )
         ],
+        rules,
     )
 
 
-def bank_service(principal):
+def bank_service(principal, rules=None):
     today = datetime.now(UTC).date()
     operations = [
         {
@@ -144,10 +151,10 @@ def bank_service(principal):
                 tool("list_investment_products", lambda *_: {"items": []}),
             ]
         )
-    return mcp("abs", principal, tools)
+    return mcp("abs", principal, tools, rules)
 
 
-def travel_partner():
+def travel_partner(rules=None):
     service = FastAPI()
 
     @service.post("/a2a/v1/message:send")
@@ -161,6 +168,9 @@ def travel_partner():
         }
         if request.get("request_type") in {"budget_plan", "trip_search"}:
             result["example_fare_rub"] = 11400
+        custom = (rules or {}).get("a2a.travel.plan-trip")
+        if custom is not None:
+            result = custom
         return {
             "message": {
                 "role": "ROLE_AGENT",

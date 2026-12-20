@@ -2,6 +2,8 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub tools: Overrides,
     pub message: String,
     pub new_dialog: bool,
 }
@@ -28,6 +30,7 @@ impl Plan {
                 let new_dialog = previous.is_empty() || previous != e.dialog;
                 previous = &e.dialog;
                 Step {
+                    tools: t.tools.clone(),
                     message: e.detail.clone(),
                     new_dialog,
                 }
@@ -67,6 +70,16 @@ impl Plan {
             .any(|s| s.message.trim().is_empty() || s.message.chars().count() > 4000)
         {
             return Err("Заполните все реплики. Максимум 4000 символов в каждой");
+        }
+        for step in &self.steps {
+            validate_tools(&step.tools)?;
+        }
+        if serde_json::to_vec(self)
+            .map_err(|_| "Ошибка формата")?
+            .len()
+            > 480 * 1024
+        {
+            return Err("Сценарий превышает 480 КиБ");
         }
         if !matches!(self.model.as_str(), "fixed" | "real")
             || !matches!(self.memory.as_str(), "shared" | "isolated")

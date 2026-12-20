@@ -179,6 +179,19 @@ impl Map<'_> {
                     .child(txt(name, 15. * z, 640., if active { c } else { p.ink })),
             )
             .child(txt(sub, 12.5 * z, 480., p.sub));
+        if let Some(service) = SERVICES.iter().position(|v| *v == name)
+            && self.s.lab.enabled
+            && !self.s.lab.active()
+        {
+            body = body
+                .key(format!("service-{service}"))
+                .label(format!("Настроить {name}"))
+                .role("button")
+                .focusable(true)
+                .hover(c.alpha(0.10))
+                .press(c.alpha(0.15))
+                .on_press(move |s: &mut State| experiment::open(s, service));
+        }
         self.put(body, x - 87., y - 39.);
     }
     fn edge(&mut self, link: Link, points: &[(f32, f32)], badge: (f32, f32), reverse: bool) {
@@ -407,14 +420,43 @@ fn canvas(s: &State, p: Palette, w: f32, h: f32) -> El {
         }
         if enabled[i] || (i == 0 && enabled[1]) {
             let on = e.checkpoint == "K1" && service(e) == Some(i);
+            let rules = &r.turns[e.turn - 1].tools;
+            let changed = studio_model::TOOLS
+                .iter()
+                .filter(|t| t.service == i && rules.contains_key(t.key))
+                .count();
+            let protocol = if i == 3 { "A2A" } else { "MCP" };
+            let sub = if changed == 1 {
+                let tool = studio_model::TOOLS
+                    .iter()
+                    .find(|t| t.service == i && rules.contains_key(t.key))
+                    .unwrap();
+                if rules[tool.key].is_null() {
+                    format!("{protocol} · выкл. 1")
+                } else {
+                    format!("{protocol} · свой JSON")
+                }
+            } else if changed > 0 {
+                format!("{protocol} · изменено {changed}")
+            } else if s.lab.enabled && !s.lab.active() {
+                format!("{protocol} · настроить")
+            } else {
+                protocol.to_owned()
+            };
             m.node(
                 654.,
                 y,
                 SERVICES[i],
-                if i == 3 { "A2A" } else { "MCP" },
+                &sub,
                 &SOURCE,
-                if on { active } else { p.sub },
-                on,
+                if on {
+                    active
+                } else if changed > 0 {
+                    p.violet
+                } else {
+                    p.sub
+                },
+                on || changed > 0,
             );
         }
     }
@@ -654,6 +696,21 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
         return body;
     }
     if let Some(x) = &e.exchange {
+        if let Some(t) = studio_model::TOOLS.iter().find(|t| t.matches(e)) {
+            if s.current().turns[e.turn - 1].tools.contains_key(t.key) {
+                body = body.child(tag("Свой ответ", p.violet));
+            }
+            if s.lab.enabled && !s.lab.active() {
+                body = body.child(
+                    keybutton("edit-reply", "Изменить ответ в копии", p)
+                        .h(32.)
+                        .px(10.)
+                        .fill(p.side)
+                        .child(txt("Изменить ответ в копии", 13., 610., p.blue))
+                        .on_press(move |s: &mut State| experiment::open(s, t.service)),
+                );
+            }
+        }
         body = body
             .child(
                 small(

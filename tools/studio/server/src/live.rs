@@ -240,14 +240,16 @@ impl Studio {
                             .iter()
                             .filter(|s| s.new_dialog)
                             .count();
-                        if value["conversation_id"] != format!("session-{dialog}")
+                        if value.get("tool_overrides").cloned().unwrap_or(json!({}))
+                            != json!(step.tools)
+                            || value["conversation_id"] != format!("session-{dialog}")
                             || turns.last().is_some_and(|t| t["in_progress"] == true)
                             || value["user_message"] != step.message
                         {
                             return Err("Расхождение сценария");
                         }
                         turns.push(json!({"in_progress":true,"user_message":step.message,"conversation_id":value["conversation_id"],
-                            "agents":[],"routing":[],"tools":[],"decisions":[]}));
+                            "tool_overrides":step.tools,"agents":[],"routing":[],"tools":[],"decisions":[]}));
                     }
                     "end"
                         if value == plan.steps.len()
@@ -280,6 +282,11 @@ impl Studio {
                             }
                             "turn"
                                 if value["run_id"] == u.id
+                                    && value
+                                        .get("tool_overrides")
+                                        .cloned()
+                                        .unwrap_or(json!({}))
+                                        == t["tool_overrides"]
                                     && value["decisions"] == t["decisions"]
                                     && value["tools"] == t["tools"]
                                     && value["conversation_id"] == t["conversation_id"]

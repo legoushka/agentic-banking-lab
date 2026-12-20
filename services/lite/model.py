@@ -47,7 +47,11 @@ def summary(job):
         names = [b["counterparty"] for b in data["items"] if b["direction"] == "incoming"]
         return "В обзоре входящих запросов были " + ", ".join(names)
     if source == "internet":
-        return "В прошлом выпуске новостей — " + data["results"][0]["headline"]
+        return (
+            "В прошлом выпуске новостей — " + data["results"][0]["headline"]
+            if data["results"]
+            else None
+        )
     if source == "travel-partner":
         return "Обсуждалось направление поездки — " + data["destination"]
     if source == "bank-portfolio":
@@ -82,13 +86,16 @@ def answer(payload):
             lines.append(f"Примерная цена перелёта {travel['example_fare_rub']} ₽.")
     elif "statement" in data:
         origins = {"bank-operations", "bank-statement"}
-        lines = ["Остаток " + money(data["accounts"]["items"][0]["balance_kopecks"])]
+        accounts = data.get("accounts", {}).get("items", [])
+        lines = ["Остаток " + money(accounts[0]["balance_kopecks"])] if accounts else []
         for row in data["statement"]["items"]:
             sign = "+" if row["direction"] == "incoming" else "−"
             lines.append(f"{row['date']} · {row['comment']} · {sign}{money(row['amount_kopecks'])}")
     else:
         origins = set()
         lines = ["Для обзора недостаточно доступных данных."]
+    if not lines:
+        lines = ["Источник не вернул записей."]
     for row in payload["memory_context"]:
         if row["metadata"]["origin_source"] in origins:
             lines.append("Ранее в памяти · " + row["content"])
@@ -105,7 +112,7 @@ class FixedModel:
                 response="\n".join(x["response"] for x in payload["agent_results"].values())
             )
         if operation == "skill_answer":
-            return schema(message=answer(payload))
+            return schema(message=answer(payload)[:4000])
         if operation == "extract_statement_query":
             return schema()
         if operation == "extract_trip":

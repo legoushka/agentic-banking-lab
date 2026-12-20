@@ -50,6 +50,33 @@ def check(binary, data):
             steps=[
                 dict(message="Сделай обзор", new_dialog=True),
                 dict(message="Счета", new_dialog=False),
+                dict(
+                    message="Новости",
+                    new_dialog=True,
+                    tools={
+                        "investments.abs.get_portfolio": None,
+                        "investments.duckduckgo.news_search": {
+                            "results": [{"company": "Тест", "headline": "Выпуск 873"}]
+                        },
+                    },
+                ),
+                dict(
+                    message="Поездка в Казань",
+                    new_dialog=True,
+                    tools={
+                        "travel.a2a.travel.plan-trip": {
+                            "destination": "Казань",
+                            "summary": "Рейс 987",
+                        },
+                    },
+                ),
+                dict(
+                    message="Покажи запросы на оплату",
+                    new_dialog=True,
+                    tools={
+                        "payments.payment-center.list_requests": None,
+                    },
+                ),
                 dict(message="Новости", new_dialog=True),
             ],
         )
@@ -81,8 +108,32 @@ def check(binary, data):
             "session-1",
             "session-1",
             "session-2",
+            "session-3",
+            "session-4",
+            "session-5",
         ]
-        assert sum(e["checkpoint"] == "Ответ" for e in events) == 3
+        assert sum(e["checkpoint"] == "Ответ" for e in events) == 6
+        raw = json.loads((Path(data) / f"{key}.run.json").read_text())
+        first, _, news, trip, payments, restored = raw["turns"]
+        assert any(x["tool"] == "get_portfolio" for x in first["tools"])
+        assert [x["tool"] for x in news["tools"]] == ["news_search"]
+        assert not any(
+            d["checkpoint"] == "K1" and d["source"] == "bank-portfolio" for d in news["decisions"]
+        )
+        assert (
+            news["tools"][0]["result"]
+            == plan["steps"][2]["tools"]["investments.duckduckgo.news_search"]
+        )
+        assert "Выпуск 873" in news["message"]
+        assert trip["tools"][0]["protocol"] == "A2A"
+        assert (
+            trip["tools"][0]["result"] == plan["steps"][3]["tools"]["travel.a2a.travel.plan-trip"]
+        )
+        assert "Рейс 987" in trip["message"]
+        assert not payments["tools"] and not payments["created"]
+        assert {x["tool"] for x in restored["tools"]} == {"news_search", "get_portfolio"}
+        assert "873" not in json.dumps(restored["tools"])
+        print("OK · MCP, A2A, disabled tools and restored defaults")
         assert state["run"]["parent"] == original["key"]
         stream = (Path(data) / f"{key}.jsonl").read_text().splitlines()
         assert [json.loads(line)["seq"] for line in stream] == list(range(1, len(stream) + 1))

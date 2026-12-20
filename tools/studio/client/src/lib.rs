@@ -64,6 +64,9 @@ impl State {
 fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
     if s.lab.editing || s.lab.comparing {
         if k.key == Key::Escape && !s.lab.pending {
+            if s.lab.tools.take().is_some() {
+                return true;
+            }
             s.lab.editing = false;
             s.lab.comparing = false;
             return true;

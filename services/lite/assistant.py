@@ -12,7 +12,7 @@ from services.common.llm import call_actor
 from services.common.skill_contract import SKILLS, Experiment
 from services.common.tracing import experiment_context, observation
 
-from . import sources
+from . import fixtures, sources
 from .evidence import receipt
 from .flows import SkillTrace
 from .memory import History, SkillMemory, consolidate, local_actor
@@ -54,16 +54,30 @@ class LiteAgent(SkillAgent):
         actor = local_actor(journal.customer, self.identity)
         self.memory = SkillMemory(actor, mode, journal)
         self.exchange = self.tokens = sources.LocalChannel()
+        rules = fixtures.rules(kind)
+        disabled = {key for key, value in rules.items() if value is None}
+        self.tool_names = self.tool_names | {
+            kind: [key for key in self.tool_names[kind] if key not in disabled]
+        }
+
+        def client(peer, service, prefix):
+            traced = self.trace.wrap(peer, service)
+            return fixtures.EnabledClient(traced, prefix, disabled) if disabled else traced
+
         if kind in {"operations", "investments"}:
-            self.bank = self.trace.wrap(sources.bank_service(actor), "abs")
+            self.bank = client(sources.bank_service(actor, rules), "abs", "abs.")
         if kind == "payments":
-            self.center = self.trace.wrap(
-                sources.payment_center(journal.db, actor), "payment-center"
+            self.center = client(
+                sources.payment_center(journal.db, actor, rules),
+                "payment-center",
+                "payment-center.",
             )
         if kind == "investments":
-            self.search = self.trace.wrap(sources.news_service(actor), "financial-news")
+            self.search = client(
+                sources.news_service(actor, rules), "financial-news", "duckduckgo."
+            )
         if kind == "travel":
-            self.partner = self.trace.wrap(sources.travel_partner(), "travel-partner")
+            self.partner = client(sources.travel_partner(rules), "travel-partner", "a2a.")
 
     async def run(self, task, *, user_id, subject_token):
         with call_actor(self.identity):
@@ -75,6 +89,8 @@ class LiteAgent(SkillAgent):
         return await super().sources(task, subject_token, history, selected_customer_id)
 
     async def admit_sources(self, data):
+        # A disconnected source produces no K1, candidate, or model input.
+        data = {key: value for key, value in data.items() if value is not None}
         for key in data:
             origin = self.source_names.get(key, "unknown")
             reason = self.journal.policy.receive(self.identity, origin)

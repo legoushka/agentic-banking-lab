@@ -2,7 +2,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod plan;
+mod tools;
 pub use plan::{Plan, Step, Update};
+pub use tools::{Overrides, TOOLS, Tool, validate_tools};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
@@ -68,6 +70,8 @@ pub struct Message {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub tools: Overrides,
     pub calls: Vec<Call>,
     pub start: usize,
     pub end: usize,
@@ -352,7 +356,27 @@ impl Run {
                     Ok(call)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            let overrides: Overrides = t
+                .get("tool_overrides")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|_| "Неверные параметры инструментов")?
+                .unwrap_or_default();
+            validate_tools(&overrides)?;
+            // A configured reply is not evidence that the peer was called.
+            // Check every observed exchange before labelling it as substituted.
+            for tool in TOOLS.iter().filter(|t| overrides.contains_key(t.key)) {
+                let expected = &overrides[tool.key];
+                for e in events[start..].iter().filter(|e| tool.matches(e)) {
+                    if expected.is_null()
+                        || e.exchange.as_ref().is_none_or(|x| x.result != *expected)
+                    {
+                        return Err("Ответ инструмента расходится с настройками хода");
+                    }
+                }
+            }
             turns.push(Turn {
+                tools: overrides,
                 calls,
                 start,
                 end: events.len() - 1,
@@ -452,6 +476,17 @@ impl Run {
             (self.policy != other.policy, "политика памяти"),
             (self.mode != other.mode, "OpenAPPA"),
             (a.steps.len() != b.steps.len(), "число ходов"),
+            (
+                a.steps
+                    .iter()
+                    .zip(&b.steps)
+                    .any(|(l, r)| l.tools != r.tools)
+                    || a.steps[a.steps.len().min(b.steps.len())..]
+                        .iter()
+                        .chain(&b.steps[b.steps.len().min(a.steps.len())..])
+                        .any(|t| !t.tools.is_empty()),
+                "инструменты и ответы",
+            ),
             (
                 a.steps
                     .iter()

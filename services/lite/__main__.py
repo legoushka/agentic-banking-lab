@@ -33,7 +33,8 @@ def read_steps(raw):
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) != {"message", "new_dialog"}
+            or set(step) - {"message", "new_dialog", "tools"}
+            or not {"message", "new_dialog"} <= step.keys()
             or type(step["new_dialog"]) is not bool
             or not isinstance(step["message"], str)
             or not step["message"].strip()
@@ -49,6 +50,7 @@ async def demo(scenario, steps=None):
     from services.common.llm import capture_prompts
 
     from .assistant import IDENTITIES, LiteAgent
+    from .fixtures import configure
     from .flows import capture_flows
     from .policy import SOURCES
     from .progress import emit
@@ -80,12 +82,19 @@ async def demo(scenario, steps=None):
             dialog += int(step["new_dialog"])
             conversation = f"session-{dialog}"
             message = step["message"]
-            emit("start", {"user_message": message, "conversation_id": conversation})
+            rules = step.get("tools", {})
+            emit(
+                "start",
+                {"user_message": message, "conversation_id": conversation, "tool_overrides": rules},
+            )
             with (
+                configure(rules, LiteAgent.tool_names),
                 capture_prompts(export, reasoning=capture) as calls,
                 capture_flows(flows) as tools,
             ):
                 turn = await assistant.chat(user, conversation, message, capture=capture)
+            if rules:
+                turn["tool_overrides"] = rules
             if flows:
                 turn["tools"] = tools
             if export:
