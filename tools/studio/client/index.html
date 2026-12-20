@@ -38,7 +38,8 @@ try {
     const {list,tree,key,id,at} = current;
     studio_navigate(list, tree, key, steps.get(id) ?? at);
   });
-  start(await response.text(),first.status!=='offline',session.real);
+  const missing = session.real ? '' : (session.missing?.join(', ') || 'настройки провайдера');
+  start(await response.text(),first.status!=='offline',missing);
   document.querySelector('#status').remove();
   if(first.status!=='offline'){
     let revision=first.revision;

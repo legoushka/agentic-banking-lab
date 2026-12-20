@@ -74,7 +74,7 @@ pub struct Lab {
     pub enabled: bool,
     pub editing: bool,
     pub comparing: bool,
-    real: bool,
+    missing: String,
     pub pending: bool,
     lost: bool,
     draft: Plan,
@@ -88,11 +88,11 @@ pub struct Lab {
     pub follow: bool,
 }
 impl Lab {
-    pub fn new(first: &Run, enabled: bool, real: bool) -> Self {
+    pub fn new(first: &Run, enabled: bool, missing: String) -> Self {
         Self {
             tools: None,
             enabled,
-            real,
+            missing,
             editing: false,
             comparing: false,
             pending: false,
@@ -120,6 +120,8 @@ impl Lab {
         p
     }
     pub(super) fn fill(&mut self, mut draft: Plan) {
+        // Change only the editor draft. Comparisons still use the recorded mode.
+        draft.model = "real".into();
         if !draft.parent.is_empty() {
             let base = draft.name.trim_end_matches(" · копия");
             draft.name = format!("{} · копия", base.chars().take(71).collect::<String>());
@@ -290,7 +292,7 @@ pub fn strip(s: &State, p: Palette, w: f32) -> El {
         );
     }
     let create = primary("fresh", "Новый прогон", p).on_press(|s: &mut State| {
-        let mut draft = Plan::fresh(s.lab.real);
+        let mut draft = Plan::fresh();
         draft.name = format!("Эксперимент {}", s.runs.len() + 1);
         s.lab.fill(draft)
     });
@@ -514,8 +516,13 @@ pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
         .child(hr(p))
         .child(small(if plan.model=="real" {"Провайдер сервера получит сообщения и данные стенда. Возможна оплата. Запросы и ответы модели сохраняются локально."}else{"Локальный прогон без запросов к провайдеру. Данные и ответы заданы стендом."},p).w_full().wrap())
         .child(small(format!("{} диал.   ·   {} сообщ.   ·   1 контейнер",dialog,plan.steps.len()),p));
-    let err = if plan.model == "real" && !lab.real {
-        Some("На сервере не настроен провайдер")
+    let config_error;
+    let err = if plan.model == "real" && !lab.missing.is_empty() {
+        config_error = format!(
+            "Сервер запущен без {}. Перезапустите его с этими настройками или выберите «По правилам».",
+            lab.missing
+        );
+        Some(config_error.as_str())
     } else {
         plan.validate().err()
     };

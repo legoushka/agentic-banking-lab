@@ -92,7 +92,7 @@ fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 #[wasm_bindgen]
-pub fn start(json: &str, enabled: bool, real: bool) -> Result<(), JsValue> {
+pub fn start(json: &str, enabled: bool, missing: String) -> Result<(), JsValue> {
     let runs: Vec<Run> = serde_json::from_str(json).map_err(|_| "Некорректный ответ сервера")?;
     if runs.is_empty() || runs.iter().any(|r| r.events.is_empty()) {
         return Err("Нет данных".into());
@@ -101,7 +101,7 @@ pub fn start(json: &str, enabled: bool, real: bool) -> Result<(), JsValue> {
     let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
     spec.on_key = Some(keys);
     let app = spec.with_state(State {
-        lab: experiment::Lab::new(&runs[0], enabled, real),
+        lab: experiment::Lab::new(&runs[0], enabled, missing),
         camera: flow::Camera::default(),
         panel: Panel::Flow,
         call: 0,

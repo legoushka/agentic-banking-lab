@@ -64,7 +64,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/session",
             get(move || async move {
-                Json(serde_json::json!({"token":token,"real":live::real_enabled()}))
+                let missing = live::missing_settings();
+                Json(serde_json::json!({"token":token,"real":missing.is_empty(),"missing":missing}))
             }),
         )
         .route("/api/live", get(live::follow))

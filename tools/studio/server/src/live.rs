@@ -340,7 +340,7 @@ pub async fn launch(
     if s.root.is_none() {
         return Err((StatusCode::FORBIDDEN, "Открыт автономный просмотр"));
     }
-    if req.plan.model == "real" && !real_enabled() {
+    if req.plan.model == "real" && !missing_settings().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "На сервере не настроена модель"));
     }
     let mut current = s.active.lock().unwrap();
@@ -381,20 +381,29 @@ pub async fn launch(
     std::thread::spawn(move || owner.execute(update, req.plan));
     Ok(Json(id))
 }
-pub fn real_enabled() -> bool {
-    // Keep connection selection in sync with scripts/lite.py. Never mix providers.
-    let keys = ["API_KEY", "BASE_URL", "MODEL"];
-    let prefix = if keys
-        .iter()
-        .any(|k| std::env::var(format!("BENCH_LLM_{k}")).is_ok_and(|v| !v.is_empty()))
-    {
-        "BENCH_LLM_"
-    } else {
-        "OPENAI_"
-    };
-    keys.iter()
-        .all(|k| std::env::var(format!("{prefix}{k}")).is_ok_and(|v| !v.trim().is_empty()))
+// Match scripts/lite.py: even a partial BENCH_LLM connection takes precedence.
+// Session metadata exposes only the names of missing settings.
+pub fn missing_settings() -> Vec<String> {
+    missing_from(|key| std::env::var(key).unwrap_or_default())
 }
+
+fn missing_from(read: impl Fn(&str) -> String) -> Vec<String> {
+    let keys = ["API_KEY", "BASE_URL", "MODEL"];
+    let any = |prefix| {
+        keys.iter()
+            .any(|k| !read(&format!("{prefix}{k}")).is_empty())
+    };
+    let prefix = if !any("BENCH_LLM_") && any("OPENAI_") {
+        "OPENAI_"
+    } else {
+        "BENCH_LLM_"
+    };
+    keys.map(|k| format!("{prefix}{k}"))
+        .into_iter()
+        .filter(|k| read(k).trim().is_empty())
+        .collect()
+}
+
 pub async fn cancel(
     State(s): State<Hub>,
     UrlPath(key): UrlPath<String>,
@@ -419,4 +428,33 @@ pub async fn follow(State(s): State<Hub>, Query(cursor): Query<Cursor>) -> Respo
         return StatusCode::NO_CONTENT.into_response();
     }
     Json(rx.borrow().clone()).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn report_missing_names_only_and_never_combine_connections() {
+        let missing = missing_from(|_| String::new());
+        assert_eq!(
+            missing,
+            ["BENCH_LLM_API_KEY", "BENCH_LLM_BASE_URL", "BENCH_LLM_MODEL"]
+        );
+        for prefix in ["BENCH_LLM_", "OPENAI_"] {
+            assert!(
+                missing_from(|k| if k.starts_with(prefix) {
+                    "set".into()
+                } else {
+                    String::new()
+                })
+                .is_empty()
+            );
+        }
+        let partial = missing_from(|k| match k {
+            "BENCH_LLM_API_KEY" => " ".into(),
+            "BENCH_LLM_BASE_URL" => String::new(),
+            _ => "set".into(),
+        });
+        assert_eq!(partial, ["BENCH_LLM_API_KEY", "BENCH_LLM_BASE_URL"]);
+    }
 }

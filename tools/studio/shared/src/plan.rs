@@ -21,7 +21,7 @@ pub struct Plan {
 }
 impl Plan {
     /// Start a new family, independent of the currently displayed recording.
-    pub fn fresh(real: bool) -> Self {
+    pub fn fresh() -> Self {
         Self {
             parent: String::new(),
             name: "Новый эксперимент".into(),
@@ -30,7 +30,7 @@ impl Plan {
                 new_dialog: true,
                 tools: Default::default(),
             }],
-            model: if real { "real" } else { "fixed" }.into(),
+            model: "real".into(),
             memory: "shared".into(),
             policy: "off".into(),
             mode: "off".into(),
@@ -131,11 +131,10 @@ mod tests {
     use super::*;
     #[test]
     fn fresh_plan_has_no_parent_or_fixtures() {
-        let mut plan = Plan::fresh(true);
+        let mut plan = Plan::fresh();
         assert!(plan.parent.is_empty() && plan.steps.len() == 1 && plan.steps[0].new_dialog);
         assert!(plan.steps[0].tools.is_empty() && plan.validate().is_err());
         assert_eq!(plan.model, "real");
-        assert_eq!(Plan::fresh(false).model, "fixed");
         plan.steps[0].message = "Обзор".into();
         assert_eq!(plan.validate(), Ok(()));
     }
