@@ -6,7 +6,7 @@
 </head><body>
 <div id="status" role="status">Открываем журнал…</div>
 <script type="module">
-import init, {start, studio_update} from './app.js';
+import init, {start, studio_update, studio_navigate} from './app.js';
 try {
   const [,response,session,first] = await Promise.all([init(),fetch('/api/runs'),
     fetch('/api/session').then(r=>r.json()),fetch('/api/live').then(r=>r.json())]);
@@ -18,6 +18,26 @@ try {
       if(path==='launch') studio_update('accepted','');
     }catch(e){studio_update('error',String(e));}
   };
+  // Keep the cursor per visit in this tab. Arrow keys and live updates can
+  // advance faster than browsers permit calls to history.replaceState.
+  const steps = new Map();
+  let current = null;
+  window.studioPage = (list, tree, key, at) => {
+    const changed = current && (current.list !== list || (!list && current.key !== key));
+    if (!current || changed || current.tree !== tree) {
+      const id = !current || changed ? crypto.randomUUID() : current.id;
+      current = {id, list, tree, key, at};
+      if (changed) history.pushState({studio:current}, '');
+      else history.replaceState({studio:current}, '');
+    }
+    if (!list) steps.set(current.id, at);
+  };
+  window.addEventListener('popstate', ({state}) => {
+    if (!state?.studio) return;
+    current = state.studio;
+    const {list,tree,key,id,at} = current;
+    studio_navigate(list, tree, key, steps.get(id) ?? at);
+  });
   start(await response.text(),first.status!=='offline',session.real);
   document.querySelector('#status').remove();
   if(first.status!=='offline'){

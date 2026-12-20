@@ -15,7 +15,32 @@ pub fn connect(h: rune::AppHandle<State>) {
 extern "C" {
     #[wasm_bindgen(js_namespace = window, js_name = studioPost)]
     fn send(path: &str, body: &str);
+    #[wasm_bindgen(js_namespace = window, js_name = studioPage)]
+    pub(super) fn sync_page(list: bool, tree: bool, key: &str, at: usize);
+
 }
+/// Restore only the viewer. Browser history never launches or cancels an experiment.
+#[wasm_bindgen]
+pub fn studio_navigate(list: bool, tree: bool, key: String, at: usize) {
+    HANDLE.with(|h| {
+        if let Some(h) = h.borrow().as_ref() {
+            h.update(move |s, tx| {
+                tx.instant();
+                s.lab.editing = false;
+                s.lab.comparing = false;
+                s.tree = tree;
+                if !list && let Some(i) = s.runs.iter().position(|r| r.key == key) {
+                    s.load(i);
+                    s.go(at);
+                } else {
+                    // Keep the most recently viewed run highlighted on return.
+                    s.show_history(tree, tx);
+                }
+            })
+        }
+    })
+}
+
 #[wasm_bindgen]
 pub fn studio_update(kind: String, data: String) {
     HANDLE.with(|h| {

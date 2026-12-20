@@ -60,6 +60,16 @@ fn order(runs: &[Run]) -> Vec<Item> {
     }
     out
 }
+impl State {
+    pub(super) fn show_history(&mut self, tree: bool, tx: &mut Tx) {
+        self.list = true;
+        self.tree = tree;
+        self.full_map = false;
+        tx.instant();
+        tx.scroll_to_y(format!("history-{tree}"), self.history_y[tree as usize]);
+    }
+}
+
 const H: f32 = 76.;
 fn branch(it: &Item, active: bool, highlight: bool, p: Palette, max: usize) -> El {
     let rails = &it.rails[it.rails.len().saturating_sub(max)..];
@@ -141,7 +151,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
                     p.sub
                 }))
                 .child(txt(name, 13., 600., if on { p.accent } else { p.sub }))
-                .on_press(move |s: &mut State| s.tree = tree),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_history(tree, tx)),
         );
     }
     let mut head = row()
@@ -162,11 +172,16 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
             p,
         ));
     }
+    let tree = s.tree;
     let mut list = col()
         .key(format!("history-{}", s.tree))
         .w_full()
         .h((h - 70.).max(32.))
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset_state(move |s: &mut State, pos, tx| {
+            s.history_y[tree as usize] = pos.offset[1];
+            tx.live_only();
+        });
     for item in items {
         let i = item.id;
         let r = &s.runs[i];
@@ -189,14 +204,29 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
             "С нуля".into()
         };
         let mut line = row()
+            .key(format!("history-row-{i}"))
+            .instant_changes()
+            .hover_group_pointer()
             .w_full()
             .h(H)
             .center_y()
             .gap(9.)
             .px(10.)
             .radius(9.)
-            .fill(if active { p.tint } else { p.bg });
-        let mut open = keybutton(format!("run{i}"), &format!("Прогон {}", i + 1), p)
+            .child(
+                el().absolute(0., 0.)
+                    .size(width, H)
+                    .radius(9.)
+                    .fill(if active { p.tint } else { p.bg })
+                    .group_fill(if active { p.tint } else { p.side }),
+            );
+        // Selection and hover share one background, including the action columns.
+        let mut open = row()
+            .key(format!("run{i}"))
+            .label(format!("Прогон {}", i + 1))
+            .role("button")
+            .focusable(true)
+            .center_y()
             .h(H)
             .w(0.)
             .grow(1.)
@@ -293,7 +323,8 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
                     &format!("Сравнить прогон {} с родителем", i + 1),
                     p,
                 )
-                .px(9.)
+                .w(83.)
+                .px(12.)
                 .h(31.)
                 .border(1., p.line)
                 .child(txt("Сравнить", 12.5, 600., p.violet))

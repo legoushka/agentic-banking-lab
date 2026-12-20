@@ -18,6 +18,7 @@ struct State {
     at: usize,
     list: bool,
     tree: bool,
+    history_y: [f32; 2],
     dark: bool,
     expanded: Option<usize>,
     full_map: bool,
@@ -109,6 +110,7 @@ pub fn start(json: &str, enabled: bool, real: bool) -> Result<(), JsValue> {
         at,
         list: false,
         tree: true,
+        history_y: [0.; 2],
         dark: false,
         expanded: None,
         full_map: false,
@@ -405,7 +407,13 @@ fn heading(s: &State, p: Palette, w: f32) -> El {
                 550.,
                 p.ink,
             ))
-            .on_press(|s: &mut State| s.list = !s.list),
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                if s.list {
+                    s.list = false;
+                } else {
+                    s.show_history(s.tree, tx);
+                }
+            }),
         )
     }
     bar.child(
@@ -597,6 +605,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.lab.comparing {
         return experiment::compare(s, p, w, h);
     }
+    experiment::sync_page(s.list, s.tree, &s.current().key, s.at);
     let mut root = col()
         .w_full()
         .h_full()
