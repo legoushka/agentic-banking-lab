@@ -8,7 +8,7 @@ pub(super) struct Camera {
     offset: [f32; 2],
     zoom: f32,
     pub open: bool,
-    tab: usize,
+    pub(super) tab: usize,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -22,7 +22,9 @@ impl Default for Camera {
 }
 impl Camera {
     pub fn follow(&mut self) {
-        self.tab = 0;
+        if self.tab != 3 {
+            self.tab = 0;
+        }
     }
     fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
         let next = (self.zoom * factor).clamp(0.55, 3.8);
@@ -179,6 +181,18 @@ impl Map<'_> {
                     .child(txt(name, 15. * z, 640., if active { c } else { p.ink })),
             )
             .child(txt(sub, 12.5 * z, 480., p.sub));
+        if name == "MongoDB" {
+            body = body
+                .key("database-snapshot")
+                .label("Показать память к этому шагу")
+                .role("button")
+                .focusable(true)
+                .hover(p.violet.alpha(0.1))
+                .on_press(|s: &mut State| {
+                    s.camera.open = true;
+                    s.camera.tab = 3;
+                });
+        }
         if let Some(service) = SERVICES.iter().position(|v| *v == name)
             && self.s.lab.enabled
             && !self.s.lab.active()
@@ -227,6 +241,7 @@ impl Map<'_> {
         };
         let open = move |s: &mut State| {
             s.go(target);
+            s.camera.tab = 0;
             s.camera.open = true;
         };
         for (i, pair) in points.windows(2).enumerate() {
@@ -627,7 +642,7 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
         body = body.child(picker);
     }
     let mut tabs = row().w_full().gap(4.);
-    for (i, name) in ["Данные", "Агент", "JSON"].iter().enumerate() {
+    for (i, name) in ["Данные", "Агент", "JSON", "Память"].iter().enumerate() {
         let on = i == s.camera.tab;
         tabs = tabs.child(
             keybutton(format!("parts{i}"), name, p)
@@ -640,6 +655,9 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
         );
     }
     body = body.child(tabs);
+    if s.camera.tab == 3 {
+        return body.child(memory(s, p));
+    }
     if s.camera.tab == 2 {
         if let Some(x) = &e.exchange {
             body = body.child(json_block(
@@ -695,6 +713,11 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
         }
         return body;
     }
+    if matches!(e.checkpoint.as_str(), "Запрос" | "Ответ") {
+        return body
+            .child(turn::context(s, p))
+            .child(turn::route_card(s, p));
+    }
     if let Some(x) = &e.exchange {
         if let Some(t) = studio_model::TOOLS.iter().find(|t| t.matches(e)) {
             if s.current().turns[e.turn - 1].tools.contains_key(t.key) {
@@ -745,15 +768,8 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
                     .wrap(),
             );
         }
-        if e.checkpoint == "K3" && !e.choice.is_empty() && s.current().mode != "agent" {
-            body = body.child(
-                small("Вариант задан настройкой. Модель не выбирала режим.", p)
-                    .w_full()
-                    .wrap(),
-            );
-        }
-        if let Some(offer) = inspect::offer(s, p) {
-            body = body.child(offer);
+        if let Some(card) = turn::access_card(s, p) {
+            body = body.child(card);
         }
         if e.read {
             body = body.child(txt(&e.detail, 14., 550., p.violet).w_full().wrap());
@@ -791,7 +807,7 @@ fn details(s: &State, p: Palette, w: f32, h: f32) -> El {
 
 pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
     if s.current().skills.is_empty() {
-        return inspect::stand(s, p, w, h);
+        return details(s, p, w, h);
     }
     let drawer = if s.camera.open {
         (w * 0.345).clamp(348., 450.).min(w)
@@ -825,7 +841,7 @@ pub(super) fn view(s: &State, p: Palette, w: f32, h: f32) -> El {
                 }),
         );
     }
-    if width > 510. {
+    if width > 625. {
         top = top.child(small("Тяните фон · колесо для масштаба", p));
     }
     let e = s.event();

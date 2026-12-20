@@ -187,34 +187,6 @@ pub(super) fn route_card(s: &State, p: Palette) -> El {
     }
     card
 }
-pub(super) fn transfer(e: &Event) -> String {
-    match e.checkpoint.as_str() {
-        "K1" => format!(
-            "Источник «{}». Содержимое ответа в этом событии не записано.",
-            origin(&e.source)
-        ),
-        "K2" if e.reason == "no_promotion" => "Оркестратор памяти не предложил запись.".into(),
-        "K2" => format!(
-            "Предложение из источника «{}». Текст кандидата в решении не сохранён.",
-            origin(&e.source)
-        ),
-        "K3" if e.read => format!(
-            "Передан факт из источника «{}». Текст приведён ниже.",
-            origin(&e.source)
-        ),
-        "K3" if e.reason == "empty" => "В доступной памяти ничего не найдено.".into(),
-        "K3" if e.decision == "allow" => {
-            "Чтение разрешено. Передача из другого диалога не подтверждена.".into()
-        }
-        "K3" => "Запись не передана исполнителю.".into(),
-        "Сверка" => e.detail.clone(),
-        "Запрос" if e.agent.is_empty() => "Отдельный исполнитель в журнале не указан.".into(),
-        "Запрос" => "Оркестратор выбирает, кому поручить запрос клиента.".into(),
-        "Ответ" => "Итоговый ответ клиенту формирует оркестратор.".into(),
-        _ => explanation(e).to_string(),
-    }
-}
-
 fn provider_card(provider: &studio_model::Provider, p: Palette) -> El {
     if provider.call_id.is_some() && provider.model.is_empty() && provider.text.is_empty() {
         return small("Текст reasoning в этом журнале отсутствует.", p)

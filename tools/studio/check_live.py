@@ -81,6 +81,12 @@ def check(binary, data):
             ],
         )
         revision = api("live")["revision"]
+        try:
+            api("launch", dict(plan={**plan, "parent": "missing"}, revision=revision))
+        except HTTPError as error:
+            assert error.code == 400
+        else:
+            raise AssertionError("unknown parent accepted")
         for cancel in (True, False):
             request = dict(plan=plan, revision=revision)
             key = api("launch", request)
@@ -138,10 +144,23 @@ def check(binary, data):
         stream = (Path(data) / f"{key}.jsonl").read_text().splitlines()
         assert [json.loads(line)["seq"] for line in stream] == list(range(1, len(stream) + 1))
         print(f"OK · {len(events)} steps · {len(stream)} messages")
+        fresh = {**plan, "parent": "", "steps": plan["steps"][:1], "mode": "off"}
+        new_key = api("launch", dict(plan=fresh, revision=revision))
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            update = api(f"live?after={revision}")
+            if update:
+                revision = update["revision"]
+                if update["status"] not in ("starting", "running"):
+                    break
+        assert update["id"] == new_key and update["status"] == "done"
+        assert not update["run"]["parent"]
+        print("OK · standalone root and unknown parent validation")
     with studio(binary, data) as api:
         runs = api("runs")
         assert runs[0] == original
-        assert runs[-1] == state["run"]
+        assert runs[-2] == state["run"]
+        assert runs[-1] == update["run"]
         print("OK · restart and original unchanged")
 
 

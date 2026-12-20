@@ -350,12 +350,13 @@ pub async fn launch(
             "Состояние изменилось. Проверьте текущий запуск",
         ));
     }
-    if !s
-        .runs
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|r| r.key == req.plan.parent)
+    if !req.plan.parent.is_empty()
+        && !s
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.key == req.plan.parent)
     {
         return Err((StatusCode::BAD_REQUEST, "Исходный прогон не найден"));
     }

@@ -94,11 +94,11 @@ impl Lab {
         }
         p
     }
-    fn fill(&mut self, mut draft: Plan) {
-        draft.name = format!(
-            "{} · копия",
-            draft.name.chars().take(71).collect::<String>()
-        );
+    pub(super) fn fill(&mut self, mut draft: Plan) {
+        if !draft.parent.is_empty() {
+            let base = draft.name.trim_end_matches(" · копия");
+            draft.name = format!("{} · копия", base.chars().take(71).collect::<String>());
+        }
         self.tools = None;
         self.name = TextEdit::new(&draft.name);
         self.messages = draft
@@ -168,13 +168,13 @@ impl State {
             }
         }
     }
-    fn original(&self) -> Option<usize> {
+    pub(super) fn original(&self) -> Option<usize> {
         self.runs
             .iter()
             .position(|r| !r.key.is_empty() && r.key == self.current().parent)
     }
 }
-fn button(key: &str, label: &str, p: Palette) -> El {
+pub(super) fn button(key: &str, label: &str, p: Palette) -> El {
     keybutton(key, label, p)
         .px(12.)
         .h(32.)
@@ -190,7 +190,7 @@ fn primary(key: &str, label: &str, p: Palette) -> El {
         .fill(p.accent)
         .child(txt(label, 13., 630., p.bg))
 }
-fn status(status: &str) -> &'static str {
+pub(super) fn status(status: &str) -> &'static str {
     match status {
         "starting" => "Подготовка контейнера",
         "running" => "Выполняется",
@@ -264,24 +264,35 @@ pub fn strip(s: &State, p: Palette, w: f32) -> El {
                 .on_press(|s: &mut State| send(&format!("cancel/{}", s.lab.id), "{}")),
         );
     }
+    let create = primary("fresh", "Новый прогон", p).on_press(|s: &mut State| {
+        let mut draft = Plan::fresh(s.lab.real);
+        draft.name = format!("Эксперимент {}", s.runs.len() + 1);
+        s.lab.fill(draft)
+    });
+    if s.list {
+        return bar
+            .child(txt("История прогонов", 16., 650., p.ink))
+            .child(spacer())
+            .child(create);
+    }
     if !l.error.is_empty() {
         bar = bar.child(txt(&l.error, 13., 580., p.accent).shrink().truncate());
-    } else if w > 660. {
+    } else if w > 700. {
         bar = bar
             .child(dot(if r.status == "done" { p.green } else { p.sub }))
             .child(txt(status(&r.status), 13., 600., p.sub))
             .child(txt(&r.scenario, 13., 620., p.ink).shrink().truncate());
     }
     bar = bar.child(spacer());
-    if !s.list && s.original().is_some() {
+    if s.original().is_some() {
         bar = bar
             .child(button("diff", "Сравнить", p).on_press(|s: &mut State| s.lab.comparing = true));
     }
-    if !s.list {
+    {
         bar = bar.child(
-            primary(
+            button(
                 "copy",
-                if w > 830. {
+                if w > 990. {
                     "Создать эксперимент на основе этого прогона"
                 } else {
                     "Создать копию"
@@ -294,7 +305,7 @@ pub fn strip(s: &State, p: Palette, w: f32) -> El {
             }),
         );
     }
-    bar
+    bar.child(create)
 }
 
 fn card(p: Palette) -> El {
@@ -340,7 +351,7 @@ fn top(p: Palette, title: &str, close: fn(&mut State)) -> El {
         .center_y()
         .px(22.)
         .gap(12.)
-        .child(button("back", "←  К прогону", p).on_press(close))
+        .child(button("back", "←  Назад", p).on_press(close))
         .child(txt(title, 17., 650., p.ink).truncate().shrink())
 }
 pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
@@ -495,7 +506,7 @@ pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
                 let data=serde_json::json!({"revision":s.lab.revision,"plan":s.lab.plan()});
                 send("launch",&data.to_string())
             })))
-        .child(small("Изменения попадут в новый прогон. Исходная запись останется в истории. Нажмите на номер диалога, чтобы изменить границу между репликами.",p).w_full().wrap());
+        .child(small(if plan.parent.is_empty() {"Независимый прогон с пустой памятью. Добавьте сообщение или начните следующий диалог."}else{"Копия получит пустую память. Исходный прогон останется в истории. Нажмите на номер диалога, чтобы изменить границу между репликами."},p).w_full().wrap());
     let mut box_ = if wide { row() } else { col() };
     box_ = box_
         .w_full()
@@ -507,9 +518,15 @@ pub fn editor(s: &State, p: Palette, w: f32, h: f32) -> El {
     col()
         .size(w, h)
         .fill(p.side)
-        .child(top(p, "Новый эксперимент", |s| {
-            s.lab.editing = false
-        }))
+        .child(top(
+            p,
+            if plan.parent.is_empty() {
+                "Новый прогон"
+            } else {
+                "Копия прогона"
+            },
+            |s| s.lab.editing = false,
+        ))
         .child(hr(p))
         .child(
             col()

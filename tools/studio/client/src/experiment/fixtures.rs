@@ -31,13 +31,20 @@ pub(crate) fn open(s: &mut State, service: usize) {
 pub(super) fn select(s: &mut State, turn: usize, index: usize) {
     let t = &TOOLS[index];
     let saved = s.lab.draft.steps[turn].tools.get(t.key);
-    let r = s.current();
-    let result = r
-        .turns
-        .get(turn)
-        .and_then(|u| r.events[u.start..=u.end].iter().find(|e| t.matches(e)))
-        .and_then(|e| e.exchange.as_ref())
-        .map(|x| &x.result);
+    let r = s
+        .runs
+        .iter()
+        .find(|r| r.key == s.lab.draft.parent)
+        .unwrap_or_else(|| s.current());
+    let result = (s.lab.draft.parent == r.key && !r.key.is_empty())
+        .then_some(r)
+        .and_then(|r| {
+            r.turns
+                .get(turn)
+                .and_then(|u| r.events[u.start..=u.end].iter().find(|e| t.matches(e)))
+                .and_then(|e| e.exchange.as_ref())
+                .map(|x| &x.result)
+        });
     let (source, value) = if let Some(v) = result {
         ("Из исходного хода", v.clone())
     } else {
@@ -237,7 +244,7 @@ pub(super) fn view(s: &State, ed: &Editor, p: Palette, w: f32, h: f32) -> El {
     if pending {
         menu = menu.child(
             small(
-                "Переход к другому инструменту сохранит правку в копии. «Отменить» сбросит текущую правку.",
+                "Переход к другому инструменту сохранит правку в сценарии. «Отменить» сбросит текущую правку.",
                 p,
             )
             .w_full()
@@ -262,7 +269,7 @@ pub(super) fn view(s: &State, ed: &Editor, p: Palette, w: f32, h: f32) -> El {
                 .px(18.)
                 .gap(12.)
                 .child(txt(
-                    format!("Настройка копии   /   Ход {}", turn + 1),
+                    format!("Инструменты   /   Ход {}", turn + 1),
                     16.,
                     640.,
                     p.ink,

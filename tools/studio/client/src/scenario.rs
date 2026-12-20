@@ -55,7 +55,7 @@ fn stage(s: &State, p: Palette, at: usize, label: &str, ic: &'static Icon, sub: 
     ))
 }
 
-pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
+pub(super) fn navigation(s: &State, p: Palette, w: f32, h: f32) -> El {
     let r = s.current();
     let mut panel = col()
         .size(w, h)
@@ -100,7 +100,6 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
                         .on_press(move |s: &mut State| {
                             s.go(at);
                             s.full_map = false;
-                            s.raw = false;
                         }),
                 );
             } else {
@@ -160,8 +159,9 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
                 .on_press(move |s: &mut State| {
                     s.go(start);
                     s.full_map = false;
-                    s.raw = false;
-                    s.selected = Some(1);
+                    s.panel = Panel::Flow;
+                    s.camera.open = true;
+                    s.camera.tab = 0;
                 }),
         );
         let mut i = t.start + 1;
@@ -255,42 +255,4 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
         .w_full()
         .wrap(),
     )
-}
-
-pub(super) fn navigation(s: &State, p: Palette, w: f32, h: f32) -> El {
-    let mut tabs = row().w_full().h(48.).px(12.).gap(6.).center_y();
-    for (map, label) in [(true, "Граф"), (false, "События")] {
-        tabs = tabs.child(
-            keybutton(format!("overview-{map}"), label, p)
-                .w(0.)
-                .grow(1.)
-                .center()
-                .h(30.)
-                .fill(if map == s.map {
-                    p.bg
-                } else {
-                    Color::TRANSPARENT
-                })
-                .border(
-                    1.,
-                    if map == s.map {
-                        p.line
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .child(txt(
-                    label,
-                    13.,
-                    600.,
-                    if map == s.map { p.ink } else { p.sub },
-                ))
-                .on_press(move |s: &mut State| s.map = map),
-        );
-    }
-    col().size(w, h).fill(p.side).child(tabs).child(if s.map {
-        overview(s, p, w, h - 48.)
-    } else {
-        sidebar(s, p, w, h - 48.)
-    })
 }
