@@ -5,10 +5,12 @@ use rune::{
 use studio_model::{Event, Run};
 use wasm_bindgen::prelude::*;
 
+mod experiment;
 mod flow;
 mod inspect;
 use inspect::Panel;
 struct State {
+    lab: experiment::Lab,
     camera: flow::Camera,
     panel: Panel,
     skill: usize,
@@ -34,6 +36,9 @@ impl State {
         &self.current().events[self.at]
     }
     fn go(&mut self, n: usize) {
+        if self.lab.active() {
+            self.lab.follow = false;
+        }
         self.at = n.min(self.current().events.len() - 1);
         self.selected = None;
         self.return_to = None;
@@ -57,6 +62,14 @@ impl State {
     }
 }
 fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
+    if s.lab.editing || s.lab.comparing {
+        if k.key == Key::Escape && !s.lab.pending {
+            s.lab.editing = false;
+            s.lab.comparing = false;
+            return true;
+        }
+        return false;
+    }
     match k.key {
         Key::Left => s.go(s.at.saturating_sub(1)),
         Key::Right => s.go(s.at + 1),
@@ -80,7 +93,7 @@ fn keys(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 #[wasm_bindgen]
-pub fn start(json: &str) -> Result<(), JsValue> {
+pub fn start(json: &str, enabled: bool, real: bool) -> Result<(), JsValue> {
     let runs: Vec<Run> = serde_json::from_str(json).map_err(|_| "Некорректный ответ сервера")?;
     if runs.is_empty() || runs.iter().any(|r| r.events.is_empty()) {
         return Err("Нет данных".into());
@@ -88,7 +101,8 @@ pub fn start(json: &str) -> Result<(), JsValue> {
     let at = if runs[0].demo { 0 } else { runs[0].anchor() };
     let mut spec = AppSpec::without_init("Banking Lab", (1360., 840.), view);
     spec.on_key = Some(keys);
-    spec.with_state(State {
+    let app = spec.with_state(State {
+        lab: experiment::Lab::new(&runs[0], enabled, real),
         camera: flow::Camera::default(),
         panel: Panel::Flow,
         skill: 0,
@@ -105,8 +119,9 @@ pub fn start(json: &str) -> Result<(), JsValue> {
         route: false,
         full_map: false,
         return_to: None,
-    })
-    .run();
+    });
+    experiment::connect(app.handle());
+    app.run();
     Ok(())
 }
 #[derive(Copy, Clone)]
@@ -1030,12 +1045,21 @@ fn controls(s: &State, p: Palette, w: f32) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
     let p = palette(s.dark);
+    if s.lab.editing {
+        return experiment::editor(s, p, w, h);
+    }
+    if s.lab.comparing {
+        return experiment::compare(s, p, w, h);
+    }
     let mut root = col()
         .w_full()
         .h_full()
         .fill(p.bg)
         .child(heading(s, p, w))
         .child(hr(p));
+    if s.lab.enabled {
+        root = root.child(experiment::strip(s, p, w)).child(hr(p));
+    }
     if s.list {
         let mut list =
             col()
@@ -1085,7 +1109,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         return root.child(list.scroll(ScrollSpec::default()).shrink());
     }
-    let height = (h - 116.).max(80.);
+    let height = (h - if s.lab.enabled { 165. } else { 116. }).max(80.);
     if s.full_map && w < 1120. {
         return root
             .child(scenario::navigation(s, p, w, height))

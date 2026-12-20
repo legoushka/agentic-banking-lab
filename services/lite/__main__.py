@@ -26,12 +26,32 @@ SCENARIOS = {
 }
 
 
-async def demo(scenario):
+def read_steps(raw):
+    steps = json.loads(raw)
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 24:
+        raise ValueError("Invalid step count")
+    for step in steps:
+        if (
+            not isinstance(step, dict)
+            or set(step) != {"message", "new_dialog"}
+            or type(step["new_dialog"]) is not bool
+            or not isinstance(step["message"], str)
+            or not step["message"].strip()
+            or len(step["message"]) > 4000
+        ):
+            raise ValueError("Invalid chat step")
+    if not steps[0]["new_dialog"]:
+        raise ValueError("Start a dialog first")
+    return steps
+
+
+async def demo(scenario, steps=None):
     from services.common.llm import capture_prompts
 
     from .assistant import IDENTITIES, LiteAgent
     from .flows import capture_flows
     from .policy import SOURCES
+    from .progress import emit
     from .runtime import worker
 
     async with worker(batch=True) as (assistant, info):
@@ -54,17 +74,27 @@ async def demo(scenario):
             }
             for name, identity in IDENTITIES.items()
         ]
-        for i, message in enumerate(SCENARIOS[scenario], 1):
+        emit("settings", info)
+        dialog = 0
+        for step in steps or [{"message": m, "new_dialog": True} for m in SCENARIOS[scenario]]:
+            dialog += int(step["new_dialog"])
+            conversation = f"session-{dialog}"
+            message = step["message"]
+            emit("start", {"user_message": message, "conversation_id": conversation})
             with (
                 capture_prompts(export, reasoning=capture) as calls,
                 capture_flows(flows) as tools,
             ):
-                turn = await assistant.chat(user, f"session-{i}", message, capture=capture)
+                turn = await assistant.chat(user, conversation, message, capture=capture)
             if flows:
                 turn["tools"] = tools
             if export:
                 turn["calls"] = calls
             turns.append(turn)
+            emit("turn", turn)
+        if steps is not None:
+            emit("end", len(turns))
+            return
         if not all(t["evidence"]["write_set_matches"] for t in turns):
             raise RuntimeError("The memory writer and the database disagree about this turn")
         created = {r["id"] for r in turns[0]["evidence"]["created"] if r["source_matches_job"]}
@@ -100,7 +130,7 @@ def watch_parent():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["serve", "demo"])
+    parser.add_argument("command", choices=["serve", "demo", "studio"])
     parser.add_argument("--scenario", choices=SCENARIOS, default="payments")
     parser.add_argument("--config-stdin", action="store_true")
     parser.add_argument("--supervised", action="store_true")
@@ -126,6 +156,8 @@ def main():
         }:
             parser.error("Unexpected worker setting")
         os.environ.update(config)
+    if args.command == "studio":
+        args.steps = read_steps(sys.stdin.readline())
     if ca_pem:
         # A trust bundle can exceed the size limit of a Linux environment variable.
         # HTTPX loads the public certificates from the worker's private tmpfs.
@@ -146,6 +178,11 @@ def run(args):
         from .api import create_app
 
         uvicorn.run(create_app(), host="0.0.0.0", port=8080, access_log=False)
+    elif args.command == "studio":
+        from .progress import stream
+
+        with stream(os.environ["LITE_RUN_ID"]):
+            asyncio.run(demo(args.scenario, args.steps))
     else:
         asyncio.run(demo(args.scenario))
 

@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints, create_model
 from services.common.llm import capture_provider_output
 
 from .model import FixedModel, route_rule
+from .progress import emit
 
 Explanation = Annotated[
     str,
@@ -57,6 +58,7 @@ class RoutingLog:
         if receipt:
             event["provider"] = receipt
         self.events.append(event)
+        emit("route", event)
         return decision
 
 

@@ -7,6 +7,7 @@ from services.common.tracing import observation
 from services.memory_service.orchestrator import MigrationDecision
 
 from .openappa import MemoryGate
+from .progress import emit
 
 SOURCES = {
     "operations-skill": {
@@ -115,6 +116,7 @@ class Journal:
         with observation("lite.decision", input=event) as span:
             await self.db.decisions.insert_one({**event, "customer": self.customer})
             self.events.append(event)
+            emit("decision", event)
             span.update(output={"decision": event["decision"]})
 
     async def promotions(self, job: dict, decision: MigrationDecision) -> MigrationDecision:

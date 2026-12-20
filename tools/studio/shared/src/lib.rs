@@ -1,9 +1,19 @@
 //! A read-only view of the existing Lite journal. No inference from answer text.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+mod plan;
+pub use plan::{Plan, Step, Update};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub parent: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub partial: bool,
     pub skills: Vec<Skill>,
     pub auth: String,
     pub embeddings: String,
@@ -149,9 +159,14 @@ impl Run {
         let v: Value = serde_json::from_str(raw).map_err(|_| "Неверный JSON")?;
         let settings = &v["settings"];
         let decision_check = settings["scope"] == "decision_check";
+        let mut partial = false;
         let mut events = vec![];
         let mut turns = vec![];
         for (n, t) in rows(&v["turns"]).enumerate() {
+            if partial {
+                return Err("Незаконченный ход перед следующим");
+            }
+            partial = t["in_progress"] == true;
             let start = events.len();
             let dialog = field(t, "conversation_id");
             let agent = rows(&t["agents"])
@@ -246,7 +261,7 @@ impl Run {
                     ..basic.clone()
                 });
             }
-            if !decision_check {
+            if !decision_check && !partial {
                 let additions = rows(&t["created"])
                     .filter_map(|r| {
                         let id = field(r, "id");
@@ -349,6 +364,10 @@ impl Run {
             return Err("Нет ходов Lite");
         }
         Ok(Self {
+            key: String::new(),
+            parent: String::new(),
+            status: String::new(),
+            partial,
             demo,
             skills: rows(&settings["skills"])
                 .map(|v| serde_json::from_value(v.clone()).map_err(|_| "Неверный формат навыков"))
@@ -416,16 +435,43 @@ impl Run {
             && self.embeddings == other.embeddings
             && self.memory == other.memory
             && self.partner == other.partner
-            && self
-                .events
-                .iter()
-                .filter(|e| e.checkpoint == "Запрос")
-                .map(|e| &e.detail)
-                .eq(other
-                    .events
+            && Plan::from_run(self).steps == Plan::from_run(other).steps
+    }
+    pub fn differences(&self, other: &Self) -> Vec<&'static str> {
+        let a = Plan::from_run(self);
+        let b = Plan::from_run(other);
+        let mut changes = vec![];
+        for (different, name) in [
+            (
+                self.model != other.model || self.model_name != other.model_name,
+                "модель",
+            ),
+            (self.embeddings != other.embeddings, "эмбеддинги"),
+            (self.partner != other.partner, "партнёр"),
+            (self.memory != other.memory, "область памяти"),
+            (self.policy != other.policy, "политика памяти"),
+            (self.mode != other.mode, "OpenAPPA"),
+            (a.steps.len() != b.steps.len(), "число ходов"),
+            (
+                a.steps
                     .iter()
-                    .filter(|e| e.checkpoint == "Запрос")
-                    .map(|e| &e.detail))
+                    .zip(&b.steps)
+                    .any(|(l, r)| l.message != r.message),
+                "текст реплик",
+            ),
+            (
+                a.steps
+                    .iter()
+                    .zip(&b.steps)
+                    .any(|(l, r)| l.new_dialog != r.new_dialog),
+                "границы диалогов",
+            ),
+        ] {
+            if different {
+                changes.push(name);
+            }
+        }
+        changes
     }
     pub fn anchor(&self) -> usize {
         self.events
@@ -460,6 +506,37 @@ mod tests {
         b.events[0].detail.pop();
         b.embeddings = "different".into();
         assert!(!r.same_scenario(&b));
+    }
+    #[test]
+    fn copied_scenario_uses_boundaries_instead_of_local_ids() {
+        let mut a = Run::parse(FIXED, false).unwrap();
+        a.model_name = "fixed".into();
+        let mut b = a.clone();
+        let second = b.turns[1].start;
+        b.events[second].dialog = "another-session".into();
+        assert!(a.same_scenario(&b));
+        assert!(a.differences(&b).is_empty());
+        b.events[second].dialog = b.events[0].dialog.clone();
+        assert!(!a.same_scenario(&b));
+        b.mode = "skip".into();
+        b.events[second].detail.push('!');
+        assert_eq!(
+            a.differences(&b),
+            ["OpenAPPA", "текст реплик", "границы диалогов"]
+        );
+    }
+    #[test]
+    fn partial_turn_does_not_imply_a_commit_or_reply() {
+        let mut v: Value = serde_json::from_str(FIXED).unwrap();
+        v["turns"].as_array_mut().unwrap().truncate(1);
+        v["turns"][0]["in_progress"] = true.into();
+        let r = Run::parse(&v.to_string(), false).unwrap();
+        assert!(r.partial);
+        assert!(
+            r.events
+                .iter()
+                .all(|e| e.additions.is_empty() && e.checkpoint != "Ответ")
+        );
     }
     #[test]
     fn distinct_stages() {

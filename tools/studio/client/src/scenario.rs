@@ -165,7 +165,8 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
                 }),
         );
         let mut i = t.start + 1;
-        let limit = t.end + usize::from(r.decision_check);
+        let incomplete = r.partial && n + 1 == r.turns.len();
+        let limit = t.end + usize::from(r.decision_check || incomplete);
         while i < limit {
             let e = &r.events[i];
             let mut j = i + 1;
@@ -237,7 +238,7 @@ pub(super) fn overview(s: &State, p: Palette, w: f32, h: f32) -> El {
             }
             i = j;
         }
-        if !r.decision_check {
+        if !r.decision_check && !incomplete {
             card = card.child(stage(s, p, t.end, "Ответ клиенту", &CLIENT, false));
         }
         panel = panel.child(card);

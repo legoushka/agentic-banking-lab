@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "75744cec4665b9e11516d1a69f31c588cdef3e9a", default-features = false, features = ["web-browser", "cpu-boot", "embedded-fonts", "accessibility", "text-selection"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "75744cec4665b9e11516d1a69f31c588cdef3e9a", default-features = false, features = ["web-browser", "cpu-boot", "embedded-fonts", "accessibility", "text-selection", "text-edit"] }
 wasm-bindgen = "=0.2.129"
 studio-model.workspace = true
 serde_json.workspace = true

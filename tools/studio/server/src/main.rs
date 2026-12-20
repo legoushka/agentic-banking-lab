@@ -1,4 +1,18 @@
-use axum::{Json, Router, routing::get};
+mod live;
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Request},
+    http::{Method, StatusCode},
+    middleware::{Next, from_fn},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use std::hash::{DefaultHasher, Hash, Hasher};
+fn key(r: &Run) -> String {
+    let mut h = DefaultHasher::new();
+    serde_json::to_string(r).unwrap().hash(&mut h);
+    format!("source-{:016x}", h.finish())
+}
 use std::{io::Read, path::PathBuf};
 use studio_model::{FIXED, Run, SAMPLE};
 use tower_http::services::ServeDir;
@@ -28,17 +42,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !dist.join("app_bg.wasm").is_file() {
         return Err("Сначала соберите веб-клиент".into());
     }
-    let app = Router::new()
-        .route(
-            "/api/runs",
-            get(move || async move { ([("cache-control", "no-store")], Json(runs)) }),
-        )
-        .fallback_service(ServeDir::new(dist));
+    for r in &mut runs {
+        r.key = key(r);
+    }
+    let hub = live::Studio::open(runs, std::env::var_os("STUDIO_DATA").map(PathBuf::from))?;
     let port = std::env::var("STUDIO_PORT")
         .unwrap_or("8787".into())
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    println!("Banking Lab · http://{}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    let addr = listener.local_addr()?.to_string();
+    println!("Banking Lab · http://{addr}");
+    let token = live::id();
+    let access = token.clone();
+    let state = hub.clone();
+    let initial = hub.clone();
+    let app = Router::new()
+        .route(
+            "/api/runs",
+            get(move || async move { Json(initial.runs.lock().unwrap().clone()) }),
+        )
+        .route(
+            "/api/session",
+            get(move || async move {
+                Json(serde_json::json!({"token":token,"real":live::real_enabled()}))
+            }),
+        )
+        .route("/api/live", get(live::follow))
+        .route("/api/launch", post(live::launch))
+        .route("/api/cancel/{id}", post(live::cancel))
+        .with_state(state)
+        .fallback_service(ServeDir::new(dist))
+        .layer(DefaultBodyLimit::max(512 * 1024))
+        .layer(from_fn(move |req: Request, next: Next| {
+            let origin = format!("http://{addr}");
+            let local = req
+                .headers()
+                .get("host")
+                .is_some_and(|h| h == addr.as_str());
+            let ok = req.method() == Method::GET
+                || req.method() == Method::HEAD
+                || (req
+                    .headers()
+                    .get("x-studio")
+                    .is_some_and(|h| h == access.as_str())
+                    && req
+                        .headers()
+                        .get("origin")
+                        .is_some_and(|h| h == origin.as_str()));
+            async move {
+                if !local || !ok {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                let mut out: Response = next.run(req).await;
+                for (key, value) in [
+                    ("cache-control", "no-store"),
+                    ("x-frame-options", "DENY"),
+                    ("cross-origin-resource-policy", "same-origin"),
+                    ("x-content-type-options", "nosniff"),
+                ] {
+                    out.headers_mut().insert(key, value.parse().unwrap());
+                }
+                out
+            }
+        }));
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            hub.stop(None);
+        })
+        .await?;
     Ok(())
 }

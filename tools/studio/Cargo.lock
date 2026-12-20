@@ -356,6 +356,7 @@ dependencies = [
  "rune-core",
  "rune-cpu-boot",
  "rune-devtools",
+ "rune-edit",
  "rune-el",
  "rune-gpu",
  "rune-host",
@@ -468,6 +469,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-edit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=75744cec4665b9e11516d1a69f31c588cdef3e9a#75744cec4665b9e11516d1a69f31c588cdef3e9a"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-text-types",
+]
+
+[[package]]
 name = "rune-el"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=75744cec4665b9e11516d1a69f31c588cdef3e9a#75744cec4665b9e11516d1a69f31c588cdef3e9a"
@@ -475,6 +486,7 @@ dependencies = [
  "procwatch",
  "rune-a11y",
  "rune-core",
+ "rune-edit",
  "rune-image",
  "rune-json",
  "rune-layout",
@@ -663,6 +675,7 @@ dependencies = [
  "procwatch",
  "rune-a11y",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-json",
@@ -699,6 +712,7 @@ dependencies = [
  "bytemuck",
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-layout",
@@ -1062,6 +1076,7 @@ name = "studio-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "serde",
  "serde_json",
  "studio-model",
  "tokio",

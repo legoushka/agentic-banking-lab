@@ -6,11 +6,35 @@
 </head><body>
 <div id="status" role="status">Открываем журнал…</div>
 <script type="module">
-import init, {start} from './app.js';
+import init, {start, studio_update} from './app.js';
 try {
-  const [,response] = await Promise.all([init(),fetch('/api/runs')]);
+  const [,response,session,first] = await Promise.all([init(),fetch('/api/runs'),
+    fetch('/api/session').then(r=>r.json()),fetch('/api/live').then(r=>r.json())]);
   if(!response.ok) throw Error('Нет доступа к журналам');
-  start(await response.text());
+  window.studioPost=async(path,body)=>{
+    try{
+      const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Studio':session.token},body});
+      if(!res.ok) throw Error(await res.text());
+      if(path==='launch') studio_update('accepted','');
+    }catch(e){studio_update('error',String(e));}
+  };
+  start(await response.text(),first.status!=='offline',session.real);
   document.querySelector('#status').remove();
+  if(first.status!=='offline'){
+    let revision=first.revision;
+    studio_update('state',JSON.stringify(first));
+    for(;;){
+      try{
+        const res=await fetch('/api/live?after='+revision);
+        if(!res.ok)throw Error();
+        if(res.status===204){studio_update('connected','');continue;}
+        const u=await res.json();
+        if(u.revision<revision){location.reload();break;}
+        if(u.revision!==revision)studio_update('state',JSON.stringify(u));
+        else studio_update('connected','');
+        revision=u.revision;
+      }catch{studio_update('lost','');await new Promise(r=>setTimeout(r,1200));}
+    }
+  }
 } catch(e) { document.querySelector('#status').textContent=String(e); console.error(e); }
 </script></body></html>

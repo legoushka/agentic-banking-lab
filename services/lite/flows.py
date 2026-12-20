@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 
+from .progress import emit
+
 _active: ContextVar[list | None] = ContextVar("lite_flows", default=None)
 
 
@@ -67,4 +69,5 @@ class SkillTrace:
         if len(matches) == 1:
             i, item = matches[0]
             self.items.append({"decision": index, **item})
+            emit("tool", self.items[-1])
             self.pending.pop(i)
