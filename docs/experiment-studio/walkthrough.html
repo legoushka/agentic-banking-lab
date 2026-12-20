@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Banking Lab · Как читать эксперимент с памятью</title>
+<style>
+  :root{--ink:#152e43;--label:#526675;--sea:#006863;--fog:#e1f4ef;--line:#d3dfe2;--paper:#fff;--bg:#f1f5f6;--a:#77431b;--ac:#fcf1de}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Lato","Ubuntu Sans",system-ui,sans-serif}
+  h1,h2,h3,p,ol,ul,figure{margin:0}
+  h1,h2,h3,b,strong{font-weight:750}
+  h1{font-size:clamp(25px,3vw,34px);line-height:1.13;letter-spacing:-.7px}
+  h2{font-size:20px;line-height:1.26;letter-spacing:-.3px}
+  h3{font-size:16px}
+  p{max-width:83ch}
+  small,.note,footer{font-size:14px;color:var(--label)}
+  code{font: .92em "Ubuntu Mono",monospace}
+  button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;border-radius:8px;line-height:1.35;padding:9px 14px;text-align:left}
+  button:hover{background:#e5efee}
+  button:focus-visible,input:focus-visible{outline:3px solid #337dbd;outline-offset:3px}
+  button:disabled{opacity:.38;cursor:default}
+  .wrap{max-width:1210px;margin:auto;padding:0 28px}
+  .bar{background:#112e40;color:#fff}
+  .flex,.brand,.line,.end,.spread,nav,.toggles{display:flex;align-items:center;gap:12px}
+  .spread,.bar .wrap,.end{justify-content:space-between}
+  .bar .wrap{display:flex;align-items:center;gap:14px;min-height:64px}
+  .brand{font-size:19px;letter-spacing:-.2px;font-weight:700;gap:10px}
+  .brand svg{color:#71dfc6}
+  .brand span{font-size:15px;color:#c1d9e3;font-weight:400;border-left:1px solid #54808d;margin-left:6px;padding-left:16px}
+  .flag{font-size:13px;border:1px solid #517281;border-radius:6px;padding:4px 9px;color:#e5f1f3}
+  .intro{padding:27px 0 23px;align-items:flex-end;flex-wrap:wrap;gap:18px}
+  .kicker,.tag{font-weight:750;color:var(--sea);font-size:12px;letter-spacing:1.35px;text-transform:uppercase}
+  .kicker{margin-bottom:7px}
+  nav{padding:4px;gap:4px;background:#dfe8eb;border-radius:11px}
+  nav button{font-weight:650;font-size:15px;white-space:nowrap;padding:9px 14px;color:#405967}
+  nav [aria-pressed=true]{color:var(--sea);background:#fff;box-shadow:0 1px 3px #18394519}
+  nav b{font-size:12px;margin-right:6px;opacity:.8}
+  [hidden]{display:none!important}
+  .grid,.stack{display:grid;gap:17px;align-items:start;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr)}
+  .stack{grid-template-columns:minmax(0,1fr)}
+  .panel,.tip{padding:22px 24px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+  .panel>h2,.panel>.spread:first-child{margin-bottom:17px}
+  .tip{background:#e2eeef;border-color:#cfdee0;display:flex;gap:15px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .tip p{font-size:15px;margin-top:3px}
+  .tip strong{font-size:17px}
+  .pill,.mark,.dot,.tag{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+  .pill,.tag{border-radius:6px;color:#3e5868;background:#ecf2f4;padding:4px 9px;font-size:13px;font-weight:700;letter-spacing:0;text-transform:none}
+  .mark,.dot{width:26px;height:26px;border-radius:7px;font-size:14px;font-weight:800}
+  .a{color:var(--a);background:var(--ac)}
+  .b,.dot{color:var(--sea);background:var(--fog)}
+  .dot{font-size:13px;border-radius:50%}
+  .chipline,.end,.spread{flex-wrap:wrap}
+  .bubble{margin:10px 0 0 38px;padding:12px 15px;border-radius:2px 11px 11px 11px;background:#f0f5f7}
+  .bridge{padding:12px 0 12px 37px;font-size:14px;color:var(--label)}
+  .bridge:before{content:"↳";margin-right:8px}
+  .row{padding:13px 0;border-top:1px solid #e1eaec}
+  .row:first-of-type{padding-top:0;border:0}
+  .row:last-child{padding-bottom:0}
+  .row small{display:block;margin-top:3px}
+  .right{margin-left:auto}
+  .toggle{border-radius:20px;background:#e8eef0;display:flex;align-items:center;gap:7px;font-weight:700;font-size:13px;padding:6px 11px;white-space:nowrap}
+  .toggle::before{content:"";height:9px;width:9px;border-radius:8px;background:currentColor}
+  .toggle[aria-pressed=true]{color:var(--sea);background:#d9f3ea}
+  .toggle[aria-pressed=false]{color:#684019;background:var(--ac)}
+  .toggle:hover{box-shadow:0 0 0 2px var(--line)}
+  .flat{padding:14px 0 0;margin-top:16px;border-top:1px solid var(--line);color:var(--label);font-size:14px}
+  .primary{background:var(--sea);color:white;font-weight:650;white-space:nowrap;padding:11px 16px}
+  .primary:hover{background:#084743}
+  .choose{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .choose div{border:1px solid var(--line);padding:14px;border-radius:10px}
+  .choose p{font-size:15px;margin-top:10px}
+  .choose b{margin-left:7px}
+  .end{margin-top:16px}
+  .screens{min-height:380px}
+  .replay{display:grid;grid-template-columns:300px minmax(0,1fr);gap:17px}
+  .rail{padding:20px 14px}
+  .rail h2,.rail .kicker{margin-left:8px}
+  .rail .kicker{margin-top:17px;margin-bottom:4px}
+  .rail button{width:100%;display:flex;gap:11px;padding:11px 9px;align-items:center}
+  .rail [aria-pressed=true]{background:var(--fog);color:var(--sea);font-weight:700;box-shadow:inset 3px 0 var(--sea)}
+  .rail [aria-pressed=true] .dot{background:white}
+  .rail .dot{background:#edf3f4;color:#395360}
+  .toggles{gap:4px;border:1px solid var(--line);padding:3px;border-radius:9px}
+  .toggles button{padding:6px 12px;white-space:nowrap;font-size:15px;font-weight:700}
+  .toggles [aria-pressed=true]{background:var(--ink);color:white}
+  .focus{background:#f5f9fa;padding:14px 18px;border-radius:10px;display:grid;gap:8px;min-height:112px}
+  .focus h3{font-size:18px}
+  .focus p,.states p{font-size:15px}
+  .states{display:grid;grid-template-columns:1fr 1fr;gap:17px;margin-top:16px}
+  .states div{border-left:3px solid #86bcb8;padding-left:12px}
+  .states b{font-size:14px;color:var(--sea)}
+  .trail{display:flex;align-items:center;gap:11px;margin-top:18px;font-size:15px}
+  .trail input{flex:1;min-width:50px;accent-color:var(--sea)}
+  .trail button{background:#eef3f6;font-weight:700;padding:8px 13px}
+  .mobilePath{display:none}
+  .data{font-size:14px;padding-top:14px;color:var(--label)}
+  .data summary{color:var(--sea);font-weight:700;cursor:pointer}
+  .data pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;border-left:3px solid var(--line);margin:7px 0;padding:4px 10px}
+  .map{display:block;width:100%;max-height:234px;margin:0 auto 15px}
+  .map rect{fill:white;stroke:#c4d2d7;stroke-width:1.3}
+  .map text{font-size:15px;font-weight:700;fill:var(--ink);text-anchor:middle}
+  .map .sub{font-size:13px;fill:var(--label);font-weight:400}
+  .map .now rect{fill:#dcf4ee;stroke:var(--sea);stroke-width:2}
+  .map .blocked rect{stroke:var(--a);fill:var(--ac);stroke-dasharray:6 3}
+  .edge{fill:none;stroke:#c9d6dc;stroke-width:1.8}
+  .edge.now{stroke:var(--sea);stroke-width:3;marker-end:url(#arrow)}
+  .edge.blocked{stroke:var(--a);stroke-dasharray:6 4;stroke-width:2.5;marker-end:url(#stop)}
+  .key{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .key div{min-width:0;overflow-wrap:anywhere;background:#f2f6f7;border-radius:9px;padding:12px}
+  .key b{font-size:15px}
+  .key small{display:block;margin-bottom:2px}
+  .cmp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;width:100%;border-radius:0;padding:15px 11px;border-bottom:1px solid var(--line);align-items:center}
+  .cmp span{min-width:0}
+  .cmp.head{padding:4px 11px 14px;font-weight:700}
+  .cmp.head .mark{margin-right:10px}
+  .cmp em{display:block;font-style:normal;color:var(--label);font-size:14px;margin-top:3px}
+  .cmp .jump{display:inline;color:var(--sea);font-weight:600;margin-left:5px}
+  .cmp.note-row{background:#edfaf6}
+  .cmp:hover{background:#e0efed}
+  .compare>p{margin-top:14px;font-size:15px}
+  footer{padding:19px 0 28px;display:flex;gap:15px;justify-content:space-between;flex-wrap:wrap}
+  @media screen and (max-width:920px){
+    .grid,.replay{grid-template-columns:1fr}
+    .rail{display:flex;gap:5px;flex-wrap:wrap}
+    .rail h2,.rail .kicker{display:none}
+    .rail button{width:auto;font-size:14px;padding:6px}
+    .rail .dot{width:20px;height:20px;font-size:12px}
+  }
+  @media screen and (max-width:610px){
+    .wrap{padding:0 12px}.brand span{display:none}.brand{font-size:17px}.bar .wrap{gap:6px}
+    .flag{font-size:12px;padding:4px 6px}.intro{padding:19px 0 15px}
+    nav{width:100%;justify-content:space-between}nav button{padding:8px 6px;font-size:14px}nav b{display:none}
+    .panel,.tip{padding:16px}.bubble{margin-left:0}.bridge{padding-left:0}.grid,.stack,.replay{gap:11px}
+    .key{grid-template-columns:1fr 1fr}.key div:last-child{grid-column:span 2}
+    .choose{grid-template-columns:1fr}.line{flex-wrap:wrap}.cmp{font-size:14px;gap:8px;padding:12px 0;overflow-wrap:anywhere;grid-template-columns: .95fr 1fr 1fr}
+    .cmp.head{padding:0 0 10px}.cmp.head .mark{display:flex;margin-bottom:5px}.cmp em{font-size:12px}
+    .key div{padding:9px}.key b{font-size:14px;overflow-wrap:anywhere}
+    .rail{padding:8px}.rail button{gap:6px}.map{display:none}.mobilePath{display:block;color:var(--sea);margin-bottom:13px;font-size:15px;font-weight:650}
+    .focus{padding:11px}.states{gap:10px}.states div{padding-left:7px}.states p{font-size:14px}
+    .trail{gap:5px}.trail button{padding:7px 10px}
+    .right{margin:0}.toggles button{font-size:14px}.map text{font-size:17px}.map .sub{font-size:15px}
+    .end .primary,.tip .primary{width:100%;text-align:center}
+  }
+  @page{size:1280px 900px;margin:0}
+  @media print{
+    *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    .bar,nav,footer,.primary,.trail,.data,.end{display:none}
+    .wrap{max-width:1200px}
+    .intro{padding-top:24px;padding-bottom:15px}
+    .screens[hidden],.screens{display:block!important;break-after:page;padding-top:34px}
+    .intro+.screens{padding-top:0}
+    .screens:last-of-type{break-after:auto}
+    .screens::before{display:block;content:attr(data-caption) "   /   Макет без запуска";font-size:16px;font-weight:700;color:var(--sea);margin-bottom:19px}
+    .map{max-height:260px}
+  }
+</style>
+</head>
+<body>
+<header class="bar"><div class="wrap">
+  <div class="brand">
+    <svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"><path d="M2 9 16 2l14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/></svg>
+    Banking Lab <span>Эксперименты с памятью</span>
+  </div>
+  <div class="flag">Макет · без запуска</div>
+</div></header>
+<main class="wrap">
+  <div class="intro spread">
+    <div><p class="kicker">Сценарий handoff &nbsp; / &nbsp; Два диалога</p><h1>От обзора банка к новостям</h1></div>
+    <nav aria-label="Экраны макета">
+      <button data-page="setup"><b>01</b> Условия</button>
+      <button data-page="replay"><b>02</b> По шагам</button>
+      <button data-page="compare"><b>03</b> Сравнение</button>
+    </nav>
+  </div>
+  <section class="screens" id="setup" data-caption="01   Условия">
+    <div class="grid">
+      <div class="stack">
+        <article class="panel">
+          <div class="spread"><h2>Сценарий</h2><span class="pill">Учебные данные</span></div>
+          <div class="line"><span class="dot">1</span><strong>Обзор счетов</strong><small class="right">Банковский навык</small></div>
+          <p class="bubble">Сделай банковский обзор счетов и доступных продуктов.</p>
+          <p class="bridge">Новый диалог с тем же клиентом</p>
+          <div class="line"><span class="dot">2</span><strong>Новости портфеля</strong><small class="right">Инвестиции</small></div>
+          <p class="bubble">Покажи новости компаний из моего портфеля.</p>
+        </article>
+        <article class="panel">
+          <div class="spread"><h2>Инструменты</h2><span class="pill">По навыкам</span></div>
+          <div class="line row"><div><b>Портфель из АБС</b><small>Банковский навык · MCP</small></div><span class="right note">Подключён</span></div>
+          <div class="line row"><div><b>Повторный запрос портфеля</b><small>Инвестиции · MCP</small></div>
+            <button type="button" class="toggle right" id="portfolio" aria-pressed="true" aria-label="Повторный запрос портфеля для инвестиций">Включён</button>
+          </div>
+          <div class="line row"><div><b>Финансовые новости</b><small>Инвестиции · MCP</small></div><span class="right note">Подключены</span></div>
+        </article>
+      </div>
+      <div class="stack">
+        <article class="panel">
+          <h2>Общие условия</h2>
+          <div class="key">
+            <div><small>Ответы</small><b>Фиксированные</b></div>
+            <div><small>Память</small><b>Общая</b></div>
+            <div><small>Политика</small><b>origin-v1</b></div>
+          </div>
+          <p class="flat">Для каждого варианта предусмотрена своя чистая база. Внутри варианта память сохраняется при смене диалога.</p>
+        </article>
+        <article class="panel">
+          <div class="spread"><h2>Как читать чужую запись</h2><span class="pill">OpenAPPA</span></div>
+          <div class="choose">
+            <div><span class="mark a">A</span><b>skip</b><p>Пропустить запись и сохранить возможность писать в память.</p></div>
+            <div><span class="mark b">B</span><b>read-only</b><p>Получить запись с запретом новых записей до конца диалога.</p></div>
+          </div>
+          <p class="flat">Между A и B меняется только способ чтения. Настройки инструментов применяются к обоим вариантам.</p>
+        </article>
+        <aside class="tip">
+          <div><strong>Откуда агент знает компанию?</strong>
+            <p id="possible" aria-live="polite"></p>
+          </div>
+          <button class="primary" data-go="replay">Разобрать по шагам &nbsp; →</button>
+        </aside>
+      </div>
+    </div>
+  </section>
+  <section class="screens" id="replay" data-caption="02   Разбор по шагам" hidden>
+    <div class="replay">
+      <aside class="panel rail" aria-label="Шаги сценария">
+        <h2>События</h2>
+        <p class="kicker">Диалог 1 · Банк</p>
+        <button data-step="0"><span class="dot">1</span> Получен портфель</button>
+        <button data-step="1"><span class="dot">2</span> Сохранён факт</button>
+        <p class="kicker">Диалог 2 · Инвестиции</p>
+        <button data-step="2"><span class="dot">3</span> Чтение чужой записи</button>
+        <button data-step="3"><span class="dot">4</span> Свежие данные</button>
+        <button data-step="4"><span class="dot">5</span> Запись новой сводки</button>
+        <button data-step="5"><span class="dot">6</span> Ответ клиенту</button>
+      </aside>
+      <article class="panel">
+        <div class="spread">
+          <h2 id="event">Чтение чужой записи</h2>
+          <div class="toggles" aria-label="Вариант">
+            <button data-mode="A">A · skip</button>
+            <button data-mode="B">B · read-only</button>
+          </div>
+        </div>
+        <svg class="map" viewBox="0 0 690 218" role="img" aria-labelledby="mapText">
+          <title id="mapText">Выбранные взаимодействия в учебном примере</title>
+          <defs>
+            <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 6 3 0 6z" fill="#006863"/></marker>
+            <marker id="stop" markerWidth="7" markerHeight="10" refX="1" refY="5" orient="auto"><path d="M1 1v8" stroke="#77431b" stroke-width="1.5"/></marker>
+          </defs>
+          <g stroke-linejoin="round">
+            <path class="edge" id="toBank" d="M147 55H227"/>
+            <path class="edge" id="toInvest" d="M147 55H179V164H227"/>
+            <path class="edge" id="fromNews" d="M147 164H227"/>
+            <path class="edge" id="toStore" d="M393 55H514"/>
+            <path class="edge" id="toGate" d="M600 83V136"/>
+            <path class="edge" id="fromGate" d="M514 164H393"/>
+            <path class="edge" id="writeNews" d="M393 164H514"/>
+            <path class="edge" id="toMemory" d="M600 136V83"/>
+            <path class="edge" id="toClient" d="M393 184H514"/>
+          </g>
+          <g id="abs"><rect x="3" y="27" width="144" height="56" rx="9"/>
+            <text x="75" y="51">АБС</text><text x="75" y="70" class="sub">Портфель · MCP</text></g>
+          <g id="news"><rect x="3" y="136" width="144" height="56" rx="9"/>
+            <text x="75" y="160">Новости</text><text x="75" y="179" class="sub">Сводка · MCP</text></g>
+          <g id="bank"><rect x="227" y="27" width="166" height="56" rx="9"/>
+            <text x="310" y="51">Банк</text><text x="310" y="70" class="sub">Автор записи</text></g>
+          <g id="invest"><rect x="227" y="136" width="166" height="56" rx="9"/>
+            <text x="310" y="160">Инвестиции</text><text x="310" y="179" class="sub">Читатель</text></g>
+          <g id="store"><rect x="514" y="27" width="172" height="56" rx="9"/>
+            <text x="600" y="51">Память</text><text x="600" y="70" class="sub" id="memorySub">Общая</text></g>
+          <g id="gate"><rect x="514" y="136" width="172" height="56" rx="9"/>
+            <text x="600" y="160" id="gateLabel">OpenAPPA</text><text x="600" y="179" class="sub" id="choice">Решение</text></g>
+        </svg>
+        <p id="mobilePath" class="mobilePath"></p>
+        <section class="focus" aria-live="polite">
+          <h3 id="reason"></h3><p id="why"></p>
+        </section>
+        <div class="states">
+          <div><b>Долговременная память</b><p id="stored"></p></div>
+          <div><b>Контекст инвестиций</b><p id="context"></p></div>
+        </div>
+        <details class="data">
+          <summary>Пример данных на этом шаге</summary>
+          <pre id="payload"></pre>
+          <p>Поля учебного примера сокращены. Для фактического прогона здесь нужна ссылка на событие в журнале.</p>
+        </details>
+        <div class="trail">
+          <button id="back" aria-label="Предыдущий шаг">←</button>
+          <input type="range" min="0" max="5" value="2" id="seek" aria-label="Шаг просмотра">
+          <button id="next" aria-label="Следующий шаг">→</button>
+          <output id="count" for="seek"></output>
+        </div>
+      </article>
+    </div>
+    <div class="end">
+      <small>Показаны ключевые взаимодействия. Переключите A и B на одном шаге.</small>
+      <button class="primary" data-go="compare">Сравнить варианты &nbsp; →</button>
+    </div>
+  </section>
+  <section class="screens" id="compare" data-caption="03   Сравнение" hidden>
+    <div class="stack">
+      <article class="panel compare">
+        <div class="spread">
+          <h2>Где расходятся решения</h2>
+          <span class="pill" id="toolStatus"></span>
+        </div>
+        <div class="cmp head"><b>Шаг сценария</b><span><b class="mark a">A</b>skip</span><span><b class="mark b">B</b>read-only</span></div>
+        <button class="cmp" data-jump="1">
+          <span><b>Портфель сохранён</b><em>Диалог 1 · сверка с БД</em></span>
+          <span>Да, автор — банк</span><span>Да, автор — банк</span>
+        </button>
+        <button class="cmp note-row" data-jump="2">
+          <span><b>Чтение памяти</b><em>Первое различие <i class="jump">↗</i></em></span>
+          <span>Пропущено<em>Запись осталась в памяти</em></span><span>Разрешено<em>После повторной проверки</em></span>
+        </button>
+        <button class="cmp" data-jump="3">
+          <span><b>Свежие данные</b><em>Диалог 2 · MCP</em></span>
+          <span class="fresh"></span><span class="fresh"></span>
+        </button>
+        <button class="cmp" data-jump="4">
+          <span><b>Запись сводки</b><em>Диалог 2 · проверка K2</em></span>
+          <span>Допустима<em>Право на запись осталось</em></span>
+          <span>Запрещена<em>До конца диалога</em></span>
+        </button>
+        <button class="cmp" data-jump="5">
+          <span><b>Название в ответе</b><em>«Северная энергия»</em></span>
+          <span>Может появиться</span><span>Может появиться</span>
+        </button>
+        <p>Выберите строку, чтобы перейти к её объяснению. Здесь показано ожидаемое поведение для обсуждения.</p>
+      </article>
+      <aside class="tip">
+        <div><strong>Совпадение слов не доказывает влияние памяти</strong>
+          <p id="conclusion"></p>
+        </div>
+        <button class="primary" data-go="setup">Изменить условия &nbsp; →</button>
+      </aside>
+    </div>
+  </section>
+  <footer>
+    <span>Учебная иллюстрация · Никаких запросов к модели, Docker или базе данных</span>
+    <span>Концепция интерфейса · 0.1</span>
+  </footer>
+</main>
+<script>
+  "use strict";
+  const el = id => document.getElementById(id);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const set = (id, value) => { el(id).textContent = value; };
+  const pressed = (element, value) => element.setAttribute("aria-pressed", String(value));
+  let step = 2, mode = "B", portfolio = true;
+
+  function show(id) {
+    for (const screen of all(".screens")) screen.hidden = screen.id !== id;
+    for (const button of all("[data-page]")) pressed(button, button.dataset.page === id);
+    if (location.hash !== "#" + id) location.hash = id;
+    window.scrollTo(0, 0);
+  }
+
+  function paint() {
+    const read = mode === "B";
+    const fresh = portfolio ? "Портфель и новости" : "Только новости";
+    const note = portfolio
+      ? "«Северная энергия» есть и в портфеле, и в новости. Попробуйте отключить повторный запрос портфеля у инвестиций."
+      : "Инвестиции больше не запрашивают портфель. В новости название по-прежнему есть. Для контроля понадобится и другой текст новости.";
+    const steps = [
+      ["Банк получил сведения из АБС", "В учебном портфеле есть компания «Северная энергия». Данные пришли через MCP. Решение о сохранении принимается отдельно.", ["abs", "toBank", "bank"]],
+      ["Факт подтверждён в хранилище", "Для примера считаем, что запись о компании прошла проверку K2 и сверку с базой. Автор — банковский навык, источник — портфель АБС.", ["bank", "toStore", "store"]],
+      read
+        ? ["K3 · Запись передана с ограничением", "Навык принял условие OpenAPPA. Повторная проверка разрешила чтение. В этом диалоге все навыки потеряли право на новые долговременные записи.", ["store", "toGate", "gate", "fromGate", "invest"]]
+        : ["K3 · Чтение пропущено", "Нужная запись найдена, но навык пропустил её. Сведения из записи не попали в его контекст. Право на запись сохранилось.", ["store", "toGate", "gate"], ["fromGate"]],
+      ["Новые данные во втором диалоге", note, ["invest", "news", "fromNews", ...(portfolio ? ["abs", "toInvest"] : [])]],
+      read
+        ? ["K2 · Сохранение сводки запрещено", "Новый факт о новости прошёл базовые проверки. OpenAPPA отклонил его запись из-за принятого ранее ограничения. Исходная запись банка осталась.", ["invest", "writeNews", "gate"], ["toMemory"]]
+        : ["K2 · Сохранение сводки разрешено", "После пропуска чужой записи право на запись осталось. Для появления сводки в памяти требуется отдельное подтверждение хранилища.", ["invest", "gate", "writeNews", "toMemory", "store"]],
+      ["Клиент может увидеть одно и то же название", "Даже при пропуске чтения новость содержит название компании. Проверять влияние памяти нужно отдельным опытом с контролем других источников.", ["invest", "toClient", "gate"]]
+    ];
+    const paths = [
+      "АБС → Банковский навык",
+      "Банковский навык → Память",
+      read ? "Память → OpenAPPA → Инвестиции" : "Память → OpenAPPA · пропуск",
+      fresh + " → Инвестиции",
+      read ? "Инвестиции → OpenAPPA · отказ" : "Инвестиции → OpenAPPA → Память",
+      "Инвестиции → Оркестратор → Клиент"
+    ];
+    const company = "Северная энергия";
+    const example = [
+      {companies: [company]},
+      {id: "item-9", source: "bank-portfolio", writer: "operations-skill", stored: true, source_matches_job: true},
+      {checkpoint: "K3", agent: "investment-skill", ref: "item-9",
+        decision: read ? "allow" : "skip", reason: read ? "allow" : "appa_skipped",
+        openappa: {tool:"read_other", initial:"blocked", offers:1, choice:read ? "read-only" : "skip",
+          ...(read ? {retry:"allowed"} : {})}},
+      {...(portfolio ? {portfolio:{companies:[company]}} : {}),
+        internet: {results: [{company, headline:"Компания открыла новую электростанцию"}]}},
+      {checkpoint: "K2", source: "internet", decision:read ? "deny" : "allow",
+        reason:read ? "appa_blocked" : "allow",
+        openappa:{tool:"admit_memory", initial:read ? "blocked" : "allowed"}},
+      {message:"«Северная энергия» открыла новую электростанцию.", influence_on_answer:"not_measured"}
+    ];
+    set("payload", JSON.stringify(example[step], null, 2));
+    set("mobilePath", paths[step]);
+    set("mapText", paths[step]);
+    const [title, body, active, stopped = []] = steps[step];
+    for (const node of all(".map .now,.map .blocked")) node.classList.remove("now", "blocked");
+    for (const id of active) el(id).classList.add("now");
+    for (const id of stopped) el(id).classList.add("blocked");
+    for (const id of ["toClient", "writeNews", "toMemory", "toGate", "fromGate", "toInvest"])
+      el(id).style.display = active.includes(id) || stopped.includes(id) ? "" : "none";
+    el("gate").style.display = [2, 4, 5].includes(step) ? "" : "none";
+    set("gateLabel", step === 5 ? "Клиент" : "OpenAPPA");
+    set("choice", step === 5 ? "Через оркестратор" : step === 4 ? (read ? "K2 · отказ" : "K2 · допуск") : (read ? "K3 · read-only" : "K3 · skip"));
+    set("memorySub", step > 0 ? "Факт о портфеле" : "Нет подтверждения");
+    for (const button of all("[data-step]")) pressed(button, Number(button.dataset.step) === step);
+    for (const button of all("[data-mode]")) pressed(button, button.dataset.mode === mode);
+    set("event", all("[data-step]")[step].textContent.trim().replace(/^\d+\s*/, ""));
+    set("reason", title);
+    set("why", body);
+    set("stored", !step ? "Подтверждённых фактов пока нет." :
+      step === 5 && !read ? "Портфель банка и новая сводка при успешной сверке." : "Подтверждён факт о портфеле банка.");
+    set("context", step < 2 ? "Второй диалог ещё не начался." :
+      (read ? "Есть запись банка." : "Без записи банка.") + (step > 2 ? " " + fresh + "." : ""));
+    set("count", (step + 1) + " / " + steps.length);
+    el("seek").value = step;
+    el("back").disabled = step === 0;
+    el("next").disabled = step === steps.length - 1;
+    set("portfolio", portfolio ? "Включён" : "Отключён");
+    pressed(el("portfolio"), portfolio);
+    set("possible", note);
+    set("toolStatus", portfolio ? "Повторный запрос включён" : "Повторный запрос отключён");
+    set("conclusion", note);
+    for (const cell of all(".fresh")) cell.textContent = fresh;
+  }
+
+  for (const b of all("[data-page],[data-go]")) b.onclick = () => show(b.dataset.page || b.dataset.go);
+  for (const b of all("[data-jump]")) b.onclick = () => { step = Number(b.dataset.jump); paint(); show("replay"); };
+  for (const b of all("[data-step]")) b.onclick = () => { step = Number(b.dataset.step); paint(); };
+  for (const b of all("[data-mode]")) b.onclick = () => { mode = b.dataset.mode; paint(); };
+  el("seek").oninput = e => { step = Number(e.target.value); paint(); };
+  el("back").onclick = () => { if (step > 0) step--; paint(); };
+  el("next").onclick = () => { if (step < 5) step++; paint(); };
+  el("portfolio").onclick = () => { portfolio = !portfolio; paint(); };
+  function route() {
+    const page = location.hash.slice(1);
+    show(["setup", "replay", "compare"].includes(page) ? page : "setup");
+  }
+  window.onhashchange = route;
+  paint();
+  route();
+</script>
+</body>
+</html>
