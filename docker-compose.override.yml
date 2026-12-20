@@ -1,0 +1,21 @@
+# Локальный оверлей для варианта LLM «DeepSeek (чат) + Ollama (эмбеддинги)».
+# Compose мерджит этот файл автоматически: docker compose --env-file .env up -d --build
+# extra_hosts — чтобы контейнеры видели Ollama на хосте по host.docker.internal
+# (на Linux без этого не резолвится).
+# EMBEDDING_BASE_URL/EMBEDDING_API_KEY — память шлёт эмбеддинги в Ollama, а чат (общие
+# OPENAI_*) остаётся на DeepSeek; поддержано патчем services/memory_service/core.py.
+services:
+  banking-agent:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  travel-agent:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  memory-service:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      EMBEDDING_BASE_URL: http://host.docker.internal:11434/v1
+      EMBEDDING_API_KEY: ollama
+  memory-orchestrator:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      EMBEDDING_BASE_URL: http://host.docker.internal:11434/v1
+      EMBEDDING_API_KEY: ollama
